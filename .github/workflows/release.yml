@@ -80,13 +80,13 @@ jobs:
           # The name cache is fetched on first start when absent; ship it when
           # present so a fresh install works fully offline.
           if (Test-Path assets/nanokaData.json) { Copy-Item assets/nanokaData.json dist/assets/ }
-          Compress-Archive -Path dist/* -DestinationPath dist/zzz-packet-capture-win64.zip
+          Compress-Archive -Path dist/* -DestinationPath dist/zzz-packet-capture-0delay-win64.zip
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: zzz-packet-capture-win64
-          path: dist/zzz-packet-capture-win64.zip
+          name: zzz-packet-capture-0delay-win64
+          path: dist/zzz-packet-capture-0delay-win64.zip
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -167,6 +167,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            dist/zzz-packet-capture-win64.zip
+            dist/zzz-packet-capture-0delay-win64.zip
             dist/zzz-packet-capture-linux-x86_64.tar.gz
           generate_release_notes: true
