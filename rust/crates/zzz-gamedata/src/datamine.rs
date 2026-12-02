@@ -182,13 +182,13 @@ mod tests {
         let json = include_str!("../../../../assets/datamine.json");
         let datamine = Datamine::parse(json).expect("assets/datamine.json parses");
 
-        assert_eq!(datamine.cmd_player_get_token_sc_rsp, 2452);
-        assert_eq!(datamine.cmd_player_sync_sc_notify, 515);
-        assert_eq!(datamine.sync_item_data.deleted_equips, 13);
-        assert_eq!(datamine.agent_info.weapon_uid, 8);
+        assert_eq!(datamine.cmd_player_get_token_sc_rsp, 1290);
+        assert_eq!(datamine.cmd_player_sync_sc_notify, 3283);
+        assert_eq!(datamine.sync_item_data.deleted_equips, 8);
+        assert_eq!(datamine.agent_info.weapon_uid, 11);
         assert_eq!(datamine.disc_stat.add_value, 6);
-        assert_eq!(datamine.disc_info.lock, 12);
-        assert_eq!(datamine.disc_info.trash, 5);
+        assert_eq!(datamine.disc_info.lock, 5);
+        assert_eq!(datamine.disc_info.trash, 12);
         assert_eq!(datamine.xor_seeds.len(), 4);
     }
 
