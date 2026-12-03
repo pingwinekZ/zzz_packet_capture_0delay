@@ -146,16 +146,16 @@ impl fmt::Display for ExportError {
         match self {
             Self::UnknownCharacter { id } => write!(
                 f,
-                "agent {id} has no name in the nanoka data; run `zzzcap update` (the game \
-                 may also have added an agent the published tables do not have yet)"
+                "agent {id} has no name in the nanoka data this build carries (the game \
+                 may also have added an agent those tables do not have yet)"
             ),
             Self::UnknownWeapon { id } => write!(
                 f,
-                "w-engine {id} has no name in the nanoka data; run `zzzcap update`"
+                "w-engine {id} has no name in the nanoka data this build carries"
             ),
             Self::UnknownEquipment { set_id } => write!(
                 f,
-                "disc set {set_id} has no name in the nanoka data; run `zzzcap update`"
+                "disc set {set_id} has no name in the nanoka data this build carries"
             ),
             Self::UnknownStat { key } => write!(
                 f,

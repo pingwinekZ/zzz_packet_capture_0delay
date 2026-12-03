@@ -11,15 +11,15 @@ original code rather than by re-deriving what it ought to print.
 | --- | --- | --- |
 | `zzz-crypto` | `src/crypto/*` | RSA, EC2B, XOR pads, .NET `Random`. No I/O, no internal deps. |
 | `zzz-wire` | `src/kcp/*`, protobuf `UnknownFieldSet` usage, `crypto::xorProtoFields` | KCP reassembly, generic protobuf wire reader/writer, field-number XOR, protonap. |
-| `zzz-gamedata` | `datamine.hpp`, `manifest.hpp`, `nanokaData.hpp`, `serialization/proto.hpp` | Where the parser gets its field numbers and display names. The only crate that talks to the network. |
+| `zzz-gamedata` | `datamine.hpp`, `manifest.hpp`, `nanokaData.hpp`, `serialization/proto.hpp` | Where the parser gets its field numbers and display names, compiled in from `assets/` at build time. No network, no filesystem. |
 | `zzz-capture` | `src/pcap/*` (capture half) + PcapPlusPlus | WinDivert on Windows and libpcap on Linux, link-layer + IP/UDP parsing, the recorded-dump format. |
 | `zzz-scan` | `src/crypto/session.hpp`, `src/data/*`, `src/pcap/sync.hpp` | Session handshake, per-message decrypt, the disc/w-engine/agent model, and the sync applier. |
 | `zzz-export` | `src/serialization/zod/*` | The ZOD JSON an optimizer imports, and the only JSON writer in the tree that does not go through `serde_json` (see below). |
 | `zzz-live` | `src/websocket/websocketServer.hpp` | The WebSocket server the optimizer pulls the inventory from. No asio, no OpenSSL: `std::net` plus threads, and a hand-rolled SHA-1. |
-| `zzz-session` | `src/ui/home.cpp` (the pipeline part) | The GUI's live decode-and-serve pipeline — region detection, scanning, snapshots, the change log. `zzzcap live` has its own; both build their payload with `Izod::for_live`. |
+| `zzz-session` | `src/ui/home.cpp` (the pipeline part) | The GUI's live decode-and-serve pipeline — region detection, scanning, snapshots, the change log. `zzzcli live` has its own; both build their payload with `Izod::for_live`. |
 | `zzz-gui` | `src/ui/*` | The window: capture controls, the sync toggles, live export, and a **console** that logs every item-level change (equips, dismantles, new pulls) with real names. |
-| `zzz-update` | — | The app's own updater: reads the release manifest, verifies each download, swaps the executables in place. |
-| `zzz-cli` | `main.cpp`, `tools/*` | `zzzcap capture` / `replay` / `probe` / `export` / `live` / `update`. |
+| `zzz-update` | — | The app's own updater: reads the release manifest, verifies each download, swaps the executables in place, and fetches the capture driver a single-exe install is missing. |
+| `zzz-cli` | `main.cpp`, `tools/*` | `zzzcli capture` / `replay` / `probe` / `export` / `live` / `self-update`. |
 
 Planned but not written yet: the `query_dispatch` region lookup
 (`src/dispatch/dispatch.hpp`) that would let the seeds refresh themselves.
@@ -29,9 +29,12 @@ the MSVC toolchain and needs no system library; Linux needs the libpcap headers
 (`libpcap-dev`) for live capture. The test suite runs in seconds. (The GUI adds
 `eframe`; nothing else pulls new crates.)
 
-`assets/` is still the repository-root one — the crates embed it with
-`include_bytes!` so there is a single source of truth for `manifest.json`,
-`datamine.json` and `nap.json`.
+`assets/` is still the repository-root one, and it is the only place the data
+lives: `zzz-gamedata` embeds `datamine.json`, `nap.json` and `nanokaData.json`
+with `include_str!`, so a build carries its data inside the executable and has no
+data directory at runtime. Editing a file there and rebuilding is the whole
+update procedure; `assets/manifest.json` records which game version the data is
+for.
 
 ## Exactness notes
 
@@ -45,10 +48,11 @@ correct on a big-endian host.
 
 ### Windows
 
-The Windows backend loads `WinDivert.dll` dynamically, so the only build-time
-requirement is that the DLL and its driver sit next to the executable. The build
-script in `zzz-cli` copies them from `.windivert/`, which is not committed — fetch
-it once:
+The Windows backend loads `WinDivert.dll` dynamically, and both it and
+`WinDivert64.sys` are compiled into the executable: `zzz-capture/build.rs` stages
+them out of `.windivert/` (not committed — fetch it once) and `zzz-capture::driver`
+writes them beside the running binary on the first capture. A release therefore has
+no companion files, and a copy you place there yourself is left alone:
 
 ```bash
 cd rust
@@ -86,9 +90,9 @@ capability to the binary (it is lost when the binary is rebuilt):
 
 ```bash
 cargo build --release -p zzz-cli -p zzz-gui
-sudo setcap cap_net_raw,cap_net_admin=eip target/release/zzzcap
+sudo setcap cap_net_raw,cap_net_admin=eip target/release/zzzcli
 sudo setcap cap_net_raw,cap_net_admin=eip target/release/zzzgui
-target/release/zzzcap capture --seconds 180
+target/release/zzzcli capture --seconds 180
 ```
 
 The default device is libpcap's `any`, which captures every interface. Set
@@ -113,7 +117,7 @@ cargo run -p zzz-cli -- replay --in captured_packets.json
 hundreds of messages and completes the handshake, a wrong one decodes nothing —
 then reassembles KCP in both directions, recovers `server_rand_key` and
 `client_rand_key`, and summarizes the commands it saw. `--region`/`--seed` skip
-detection; `--assets` points at a different data directory.
+detection.
 
 Two facts about direction, because getting them wrong costs a debugging session:
 
@@ -232,9 +236,9 @@ Two things the report deliberately does **not** claim:
   level-scaled value, and `replay --discs` shows them as the raw numbers they are
   instead of inventing a formula. Sub-stat `add_value` is different: the export
   uses it as the upgrade count, so that one is rendered as `crit_ +2`.
-* **Names**, which come from the nanoka cache — run `zzzcap update` once (see
-  below). Set ids are checked against that table, and a set it does not know is
-  reported as a possible game update rather than silently blanked.
+* **Names**, which come from the nanoka cache compiled into the build. Set ids
+  are checked against that table, and a set it does not know is reported as a
+  possible game update rather than silently blanked.
 
 The report cross-checks the two lists against each other, because an agent names
 the w-engine it wears by uid: on the recorded capture all 36 engines in use are at
@@ -279,7 +283,8 @@ Two refusals rather than bad output. An inventory that decoded nothing is not
 exported at all, because every category would arrive empty and the import would
 clear the account. And an id with no name in the nanoka cache fails with the id
 named — an export key is derived from the name, so there is no honest value to
-substitute; `zzzcap update` is the fix. The reference throws in both cases.
+substitute; a build with a newer name cache is the fix. The reference throws in
+both cases.
 
 ### Why the JSON writer is hand-written
 
@@ -297,59 +302,54 @@ because matching it is the point: `equippedEngine` is always the empty string
 (`IAgent::fromInstance` never assigns it), and `promotion`/`core` are written as
 `value - 1`, so a captured `0` wraps to `255` rather than failing.
 
-## Refreshing the data files
+## The data files
 
-```bash
-cargo run -p zzz-cli -- update
-```
+`datamine.json`, `nap.json` and `nanokaData.json` are compiled into the binary
+(`include_str!` in `zzz-gamedata`): there is nothing to download, no `assets/`
+folder beside the executable, and no first-run request for data.
 
-That fetches `manifest.json`, `datamine.json`, `nap.json` and the nanoka name
-cache from the published copies. `--assets` points somewhere else.
+A game update is therefore a data change plus a rebuild: `zzzcli probe` derives
+the field numbers from a capture, they go into `assets/datamine.json`, and the
+next build carries them. `assets/manifest.json` records the game version the
+committed data is for; nothing reads it at runtime.
 
-The rule worth knowing: **a published file that is older than the local one is
-refused, not written.** `manifest.json`'s version does not change when fields are
-added, so the published `datamine.json` can be behind the working copy that built
-the binary — in this tree it is, and it drops `cmdPlayerSyncScNotify`,
-`syncAvatarData`, `syncItemData`, `equipDismantle` and `cmdDismantleEquipCsReq`.
-Writing it would silently disable sync extraction, and the symptom would look
-exactly like a game update. So `update` compares the *key sets* — and the nap
-descriptor names, where losing an entry garbles field values instead of failing
-to parse — keeps the local file, and reports what the published one would have
-dropped. `datamine.json` and `nap.json` are guarded as a pair, because they are
-generated together for a game version and a mismatched pair is worse than one
-that is simply old.
-
-The nanoka cache is deliberately not part of that guard: it only ever contributes
-display names, so `update` refreshes names even when it keeps the data files.
-That cache is gitignored; delete the line in `.gitignore` if you would rather
-commit names than fetch them.
+That is the trade: an installed app cannot pick up new field numbers by itself.
+The field numbers and the code that reads them are checked against each other,
+and `zzz-update` delivers both together.
 
 ## Self-update
 
-`zzzcap update` refreshes the *data* files; `zzz-update` replaces the *build*.
-`zzzcap self-update [--check]` is the console path and the GUI grows an
+`zzz-update` replaces the build, and the data files come with it, so there is no
+separate data refresh to run. `zzzcli self-update [--check]` is the console path
+and the GUI grows an
 `Update to …` / `Restart to update to …` pair in its header, checked in the
 background on startup.
 
 The release workflow publishes, on every tagged release, one manifest and the
-binaries it describes:
+files it describes:
 
 ```json
 {
   "app_version": "3.5.0",
   "published_at": "2026-12-05T12:00:00Z",
-  "windows": { "zzzgui.exe": "<sha256>", "zzzcap.exe": "<sha256>" },
-  "linux":   { "zzzgui": "<sha256>", "zzzcap": "<sha256>" }
+  "windows": { "zzzgui.exe": "<sha256>", "zzzcli.exe": "<sha256>" },
+  "linux":   { "zzzgui": "<sha256>", "zzzcli": "<sha256>" }
 }
 ```
 
 It is read from
 `https://github.com/pingwinekZ/zzz_packet_capture_0delay/releases/latest/download/latest.json`
-and the executables from the same `releases/latest/download/` prefix, so there is
-no API call, no token and no rate limit. Two consequences worth knowing when
+and the files from the same `releases/latest/download/` prefix, so there is no
+API call, no token and no rate limit. Two consequences worth knowing when
 touching the workflow: **a release must be tagged `vX.Y.Z`** (the tag is the
 `app_version` the updater compares against), and the raw executables must stay
-in the release assets — the archives alone are not enough.
+in the release assets — the Linux archive alone is not enough.
+
+The Windows release is `zzzgui.exe` on its own, with no archive and no companion
+files: the data files are compiled in (`zzz-gamedata`) and the WinDivert driver is
+embedded too (`zzz-capture` writes it beside the executable on the first capture).
+`check` only offers `zzzcli` for installs that already have it, so an update never
+plants a console tool next to a `zzzgui.exe`-only install.
 
 The build figures out its own version in `zzz-update/build.rs` with
 `git describe --tags --exact-match`. A working copy between tags is a
@@ -365,7 +365,7 @@ that is not running, and only the running image needs the two-step dance (rename
 it to `<name>.old`, then move the new one in). An install interrupted between
 those two calls is what `cleanup` recovers from: if the target is missing but
 `<name>.old` is there, the old build is put back *before* anything is deleted.
-`cleanup` also finishes anything that was still held open (a `zzzcap` running
+`cleanup` also finishes anything that was still held open (a `zzzcli` running
 while the GUI updated, for instance). The GUI installs, starts the new build and
 only then closes its window, so a refusal or a build that will not launch is
 reported in a window that is still open.
@@ -385,8 +385,7 @@ These are the assertions that make the port trustworthy without needing the game
 | `zzz-scan` | A synthetic login handshake built from the real `assets/`: token response, the key-carrying message, then a message that only decodes with the session pad. Plus a decoded `PlayerSyncScNotify` reaching the inventory |
 | `model`/`snapshot` | Every field number from `datamine.json`, the stat table, the applier's upsert/replace/remove semantics, the moved-`deletedEquips` fallback, and packed uid lists |
 | the recorded login | A real capture, when present: handshake keys, 1393 discs, 342 engines, 48 agents, and every w-engine in use at the level cap |
-| `refresh` | The downgrade guard: a published datamine that drops a key, a published nap that drops a descriptor, one this build cannot parse, and one that only adds keys |
-| `datamine`/`nanoka` | The committed `assets/*.json`, and a full refresh against a canned fetcher |
+| `datamine`/`nanoka` | The committed `assets/*.json`, which is what every build embeds |
 | `json` | glaze's escape set, byte by byte, over all 32 control codes |
 | `zod` | The shape and field order the reference writes, the zero-based conversions, the four padded substat slots, the owner maps, the five filters, and every refusal |
 | `zzz-export` | **The C++ implementation itself** — see the export parity section below |
@@ -461,12 +460,12 @@ cargo test -p zzz-export --test cpp_export_parity
 ```
 
 The whole capture-to-JSON path is worth one more check, because it is the one the
-user takes: `zzzcap export --in login_capture.json --out zod.json` produces a file
+user takes: `zzzcli export --in login_capture.json --out zod.json` produces a file
 with the same MD5 as the harness reading `zod_inventory.json` in `default` mode.
 
 ## The live server
 
-`zzzcap live` serves the inventory to the optimizer over the same WebSocket the
+`zzzcli live` serves the inventory to the optimizer over the same WebSocket the
 C++ app does, so the site's "Live import" switch works against this build:
 
 ```bash
@@ -486,7 +485,7 @@ The optimizer imports with replace semantics, so what the payload says is what
 the account becomes, and that shapes how a live payload is built:
 
 * **The five filters apply.** The payload is filtered exactly like a file
-  export, in `zzzcap live` and in the GUI. `--no-agents` / `--no-discs` /
+  export, in `zzzcli live` and in the GUI. `--no-agents` / `--no-discs` /
   `--no-engines` make the whole category absent, which leaves the site's records
   alone. The two equip-status switches instead omit `location` (and, for
   w-engines, the agents' `wengineKey`/`wenginePhase`), so the optimizer sees the
@@ -500,7 +499,7 @@ the account becomes, and that shapes how a live payload is built:
   half of.
 
 `--out <path>` keeps a ZOD JSON file next to the feed:
-the bytes `zzzcap export` would write for what has been captured so far,
+the bytes `zzzcli export` would write for what has been captured so far,
 filters and `--no-*` flags included,
 so a category that is switched on but empty is written as `[]` there.
 It is replaced atomically whenever the payload changes
@@ -519,11 +518,11 @@ login and pulls the payload over a socket, asserting the account arrives whole
 with no `wengines` key at all.
 It also serves the dump with `--no-disc-equip-status --no-engine-equip-status`
 and asserts that the payload has as many records per category
-as `zzzcap export` writes with the same flags,
+as `zzzcli export` writes with the same flags,
 and that no `location` or `wengineKey`/`wenginePhase` key survives.
-Finally it runs `zzzcap live --seconds 1 --out` to completion
+Finally it runs `zzzcli live --seconds 1 --out` to completion
 with no flags, with `--no-engines` and with those two equip-status flags,
-and asserts that each file is byte for byte what `zzzcap export` writes
+and asserts that each file is byte for byte what `zzzcli export` writes
 with the same flags.
 
 ### Why the reader polls
@@ -556,7 +555,7 @@ agent name), and removal is logged with real names as the capture sees it. The
 change log is a ring buffer, so an all-night session cannot grow it without
 bound.
 
-`zzz-gui` runs the `zzz-session` pipeline; `zzzcap live` has its own in
+`zzz-gui` runs the `zzz-session` pipeline; `zzzcli live` has its own in
 `zzz-cli`. Both build their payload with `Izod::for_live`, so they apply the same
 payload rules. The GUI passes the same five filters to both its live export and
 its "Copy ZOD JSON". On Linux it uses X11 or Wayland and
@@ -572,7 +571,7 @@ cargo clippy --all-targets
 cargo fmt --check
 ```
 
-`zzzcap` itself:
+`zzzcli` itself:
 
 ```bash
 cargo run -p zzz-cli -- capture --seconds 180
@@ -580,7 +579,7 @@ cargo run -p zzz-cli -- replay  --in login_capture.json
 cargo run -p zzz-cli -- probe   --in login_capture.json
 cargo run -p zzz-cli -- export  --in login_capture.json --out zod.json
 cargo run -p zzz-cli -- live    --in login_capture.json
-cargo run -p zzz-cli -- update
+cargo run -p zzz-cli -- self-update --check
 ```
 
 On Windows the toolchain lives in `%USERPROFILE%\.cargo\bin`, but note that `$USERPROFILE`

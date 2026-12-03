@@ -339,7 +339,6 @@ impl<'a> Scanner<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     use zzz_crypto::b64::b64_encode;
     use zzz_crypto::netrand::{client_rand_key, seed_from_unix_seconds};
@@ -405,9 +404,7 @@ mod tests {
     }
 
     fn game_data() -> GameData {
-        // zzz-scan -> crates -> rust -> repository root.
-        let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
-        GameData::load(&assets).expect("the committed assets must load")
+        GameData::load().expect("the data embedded in this build must load")
     }
 
     /// Build the two packets of a login handshake encrypted with `build_pad`, then

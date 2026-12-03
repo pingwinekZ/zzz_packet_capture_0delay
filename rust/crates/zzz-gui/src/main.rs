@@ -26,7 +26,6 @@
 //! are added *inside* it — `egui::Panel` first, `CentralPanel` last, which is
 //! the order the egui docs require.
 
-use std::path::PathBuf;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -35,39 +34,11 @@ use std::time::Duration;
 use eframe::egui;
 use zzz_capture::{Capture, GAME_PORT};
 use zzz_export::{ExportSettings, Izod, NanokaNames};
-use zzz_gamedata::{GameData, HttpFetcher}; // HttpFetcher: background auto-update on startup
+use zzz_gamedata::GameData; // compiled-in data: no download, no reuse path
 use zzz_live::Server;
 use zzz_scan::Inventory;
 use zzz_session::{Callbacks, ChangeLog, LogEntry, Session, Status};
 use zzz_update::{Staged, Update}; // the app's own updater: new builds, not new data
-
-/// Where the data files live, relative to where the app is started — the same
-/// default the CLI uses.
-const DEFAULT_ASSETS: &str = "../assets";
-
-/// Picks the assets directory. `DEFAULT_ASSETS` (working directory) wins when
-/// it holds usable files, so development checkouts keep working; otherwise a
-/// folder shipped next to the executable — or above it — is used, so a
-/// release folder carrying its own `assets/` works wherever it is unpacked.
-/// When nothing loads anywhere, the download targets the folder next to the
-/// executable, keeping a portable install self-contained.
-fn resolve_assets() -> PathBuf {
-    let fallback = PathBuf::from(DEFAULT_ASSETS);
-    if GameData::load(&fallback).is_ok() {
-        return fallback;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for candidate in [dir.join("assets"), dir.join(DEFAULT_ASSETS)] {
-                if GameData::load(&candidate).is_ok() {
-                    return candidate;
-                }
-            }
-            return dir.join("assets");
-        }
-    }
-    fallback
-}
 
 /// The reference's live-export port.
 const LIVE_PORT: u16 = zzz_live::DEFAULT_PORT;
@@ -91,7 +62,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "zzz-gui",
         options,
-        Box::new(|_creation| Ok(Box::new(App::new(resolve_assets())))),
+        Box::new(|_creation| Ok(Box::new(App::new()))),
     )
 }
 
@@ -125,16 +96,9 @@ impl Drop for Running {
 
 #[derive(Default)]
 struct App {
-    assets: PathBuf,
+    /// The data compiled into this build. `Err` only for a build whose committed
+    /// files did not parse, which `zzz-gamedata`'s tests rule out.
     data: Option<Result<Arc<GameData>, String>>,
-
-    /// Set while the background auto-update thread runs. The UI stays usable;
-    /// [`App::logic`] picks up the result.
-    updating: bool,
-    update_rx: Option<Receiver<UpdateOutcome>>,
-    /// Non-fatal note from the last auto-update (e.g. "updated to 3.2" or
-    /// "could not check for updates: offline, using local copy").
-    update_note: Option<String>,
 
     /// The newer build the check found, if any.
     app_update: Option<Update>,
@@ -170,92 +134,15 @@ struct App {
 }
 
 impl App {
-    fn new(assets: PathBuf) -> Self {
+    fn new() -> Self {
         let mut app = Self {
-            assets,
+            data: Some(GameData::load().map(Arc::new).map_err(|e| e.to_string())),
             settings: ExportSettings::default(),
             port: GAME_PORT,
             ..App::default()
         };
-        // Try the local copy synchronously so a good install is usable
-        // immediately, then reconcile with the published files in the
-        // background (download when missing, refresh when stale).
-        match GameData::load(&app.assets) {
-            Ok(data) => {
-                app.data = Some(Ok(Arc::new(data)));
-                app.begin_auto_update(false);
-            }
-            Err(_) => {
-                app.begin_auto_update(true);
-            }
-        }
         app.begin_app_check();
         app
-    }
-
-    /// Starts the background ensure: download when the files are missing,
-    /// refresh when the published manifest is newer (or the name cache is
-    /// empty). `blocking` only decides the initial UI state; the work always
-    /// happens off the UI thread. Safe to call twice — the second call is a
-    /// no-op while an update is in flight.
-    fn begin_auto_update(&mut self, blocking: bool) {
-        if self.updating {
-            return;
-        }
-        // A blocking run happens when the local files would not load, or when
-        // the retry button asked for a fresh download: there is nothing to show
-        // until it finishes.
-        if blocking {
-            self.data = None;
-        }
-        self.updating = true;
-        self.update_note = if blocking {
-            Some(format!(
-                "Downloading data files into {}…",
-                self.assets.display()
-            ))
-        } else {
-            Some("Checking for data updates…".to_string())
-        };
-        let (tx, rx) = channel::<UpdateOutcome>();
-        self.update_rx = Some(rx);
-        let assets = self.assets.clone();
-        let had_local = !blocking;
-        let _ = std::thread::Builder::new()
-            .name("zzz-data-update".to_string())
-            .spawn(move || {
-                let _ = tx.send(ensure_data(assets, had_local));
-            });
-    }
-
-    /// Picks up a finished background auto-update, if any. Called from
-    /// [`logic`](eframe::App::logic) so it runs even while the window is
-    /// hidden.
-    fn poll_update(&mut self) {
-        let done = match &self.update_rx {
-            Some(rx) => match rx.try_recv() {
-                Ok(outcome) => Some(outcome),
-                Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(UpdateOutcome {
-                    data: None,
-                    note: Some("data update thread stopped unexpectedly".to_string()),
-                }),
-            },
-            None => None,
-        };
-        if let Some(outcome) = done {
-            self.update_rx = None;
-            self.updating = false;
-            if let Some(data) = outcome.data {
-                self.data = Some(data.map(Arc::new));
-            }
-            // The data files get one line in the console rather than a label
-            // that would sit in the header until the next launch.
-            if let Some(note) = outcome.note {
-                self.log_lines.push(note);
-            }
-            self.update_note = None;
-        }
     }
 
     /// Asks GitHub for a newer build of the app itself, once at launch. A
@@ -274,7 +161,11 @@ impl App {
             .name("zzz-app-update".to_string())
             .spawn(move || {
                 let downloader = zzz_update::HttpDownloader::new();
-                let checked = zzz_update::check(&downloader).map_err(|error| error.to_string());
+                // Only the executables that are here are offered: an install
+                // that is `zzzgui.exe` alone has no console tool to update.
+                let dir = zzz_update::current_exe_dir();
+                let checked = zzz_update::check(&downloader, dir.as_deref())
+                    .map_err(|error| error.to_string());
                 let _ = tx.send(AppUpdateOutcome::Checked(checked));
             });
     }
@@ -389,16 +280,8 @@ impl App {
         }
     }
 
-    /// Loads (or reloads) the data files. Retried from "Refresh data".
-    fn data(&mut self) -> Option<Arc<GameData>> {
-        if self.data.is_none() {
-            let path = self.assets.clone();
-            self.data = Some(
-                GameData::load(&path)
-                    .map(Arc::new)
-                    .map_err(|e| e.to_string()),
-            );
-        }
+    /// The data this build carries, when its committed files parsed.
+    fn data(&self) -> Option<Arc<GameData>> {
         match self.data.as_ref() {
             Some(Ok(data)) => Some(Arc::clone(data)),
             _ => None,
@@ -413,7 +296,7 @@ impl App {
     }
 
     /// Builds the ZOD export from the last published inventory and copies it,
-    /// like `zzzcap export` with the window's Sync toggles. A refusal (an id
+    /// like `zzzcli export` with the window's Sync toggles. A refusal (an id
     /// the name cache does not know) lands in the console instead, with the
     /// fix next to it.
     fn copy_zod(&mut self, ctx: &egui::Context) {
@@ -477,6 +360,19 @@ impl App {
         } else {
             None
         };
+
+        // WinDivert is embedded in this build; write it beside the executable
+        // when it is not there yet. A failure is not fatal here — the open below
+        // reports the real reason, with its hint.
+        match zzz_capture::driver::install_driver() {
+            Ok(written) if !written.is_empty() => {
+                let _ = log_tx.send(format!("unpacked {}", written.join(", ")));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let _ = log_tx.send(format!("could not unpack the capture driver ({error})"));
+            }
+        }
 
         let capture = match Capture::open(self.port) {
             Ok(capture) => Arc::new(capture),
@@ -605,167 +501,12 @@ impl App {
     }
 }
 
-/// The result the background auto-update thread hands back to the UI.
-struct UpdateOutcome {
-    /// `None` when nothing changed (local copy was already current and is
-    /// already in `App::data`); `Some` when the files were (re)loaded.
-    data: Option<Result<GameData, String>>,
-    note: Option<String>,
-}
-
 /// What the app-update thread hands back.
 enum AppUpdateOutcome {
     /// The release check; `Some` means a newer build is published.
     Checked(Result<Option<Update>, String>),
     /// The download and verification of that build.
     Staged(Result<Staged, String>),
-}
-
-/// Loads the data files, downloading/refreshing them when needed. Runs off the
-/// UI thread; see [`App::begin_auto_update`].
-///
-/// * Missing or unreadable files are fetched unconditionally.
-/// * A present copy is kept as-is unless the published manifest is newer or
-///   the nanoka name cache is empty, in which case [`refresh`](zzz_gamedata::refresh)
-///   runs and the files are reloaded.
-/// * A failed refresh never discards a usable local copy: the local data is
-///   returned with a warning note. Only when there is no local copy does the
-///   fetch error become the result.
-fn ensure_data(assets: PathBuf, had_local: bool) -> UpdateOutcome {
-    let local = GameData::load(&assets);
-    let fetcher = HttpFetcher::new();
-
-    // Missing files: this is the first-run case from the bug report. There is
-    // nothing to compare against, so fetch straight away.
-    let local = match local {
-        Ok(data) => data,
-        Err(load_error) => {
-            return fetch_then_load(&assets, &fetcher, None, &load_error.to_string())
-        }
-    };
-
-    let nanoka_empty = local.nanoka.characters.is_empty() && local.nanoka.weapons.is_empty();
-    let stale = match zzz_gamedata::update_available(&assets, &fetcher) {
-        Ok(available) => available,
-        Err(error) => {
-            // Offline: keep working with what is on disk.
-            return UpdateOutcome {
-                data: had_local.then_some(Ok(local)),
-                note: Some(format!(
-                    "could not check for updates ({error}); using local copy"
-                )),
-            };
-        }
-    };
-    if !stale && !nanoka_empty {
-        return UpdateOutcome {
-            data: had_local.then_some(Ok(local)),
-            note: None,
-        };
-    }
-
-    match zzz_gamedata::refresh(&assets, &fetcher) {
-        Ok(report) => match GameData::load(&assets) {
-            Ok(reloaded) => {
-                let mut note = match report.version {
-                    Some(version) => format!("data files updated (version {version})"),
-                    None => "data files updated".to_string(),
-                };
-                if !report.kept_local.is_empty() {
-                    let kept: Vec<String> = report
-                        .kept_local
-                        .iter()
-                        .map(|(name, reasons)| format!("{name}: {}", reasons.join(", ")))
-                        .collect();
-                    note = format!("{note}; kept local {}", kept.join("; "));
-                }
-                UpdateOutcome {
-                    data: Some(Ok(reloaded)),
-                    note: Some(note),
-                }
-            }
-            Err(error) => UpdateOutcome {
-                data: Some(Ok(local)),
-                note: Some(format!(
-                    "update downloaded but the result would not load ({error}); using previous copy"
-                )),
-            },
-        },
-        Err(error) => UpdateOutcome {
-            data: had_local.then_some(Ok(local)),
-            note: Some(format!("data update failed ({error}); using local copy")),
-        },
-    }
-}
-
-/// Fetches everything into `assets` and loads it. `previous_error` is the load
-/// failure that triggered the download, so an offline machine gets both facts.
-fn fetch_then_load(
-    assets: &std::path::Path,
-    fetcher: &HttpFetcher,
-    local: Option<GameData>,
-    previous_error: &str,
-) -> UpdateOutcome {
-    match zzz_gamedata::refresh(assets, fetcher) {
-        Ok(report) => match GameData::load(assets) {
-            Ok(data) => {
-                let note = match report.version {
-                    Some(version) => {
-                        format!("downloaded data files (version {version})")
-                    }
-                    None => "downloaded data files".to_string(),
-                };
-                UpdateOutcome {
-                    data: Some(Ok(data)),
-                    note: Some(note),
-                }
-            }
-            Err(error) => match local {
-                Some(data) => UpdateOutcome {
-                    data: Some(Ok(data)),
-                    note: Some(format!(
-                        "download completed but the files would not load ({error}); using previous copy"
-                    )),
-                },
-                None => {
-                    // Refresh can succeed without writing datamine/nap when the
-                    // published copies are refused (stale or unparseable for
-                    // this build). Surface that instead of a bare IO error.
-                    let refusal = report
-                        .kept_local
-                        .iter()
-                        .map(|(name, reasons)| format!("{name}: {}", reasons.join(", ")))
-                        .collect::<Vec<_>>()
-                        .join("; ");
-                    let detail = if refusal.is_empty() {
-                        error.to_string()
-                    } else {
-                        format!("{error}; published files refused ({refusal})")
-                    };
-                    UpdateOutcome {
-                        data: Some(Err(format!("{previous_error}; download also failed: {detail}"))),
-                        note: None,
-                    }
-                }
-            },
-        },
-        Err(fetch_error) => match local {
-            Some(data) => UpdateOutcome {
-                data: Some(Ok(data)),
-                note: Some(format!(
-                    "data download failed ({fetch_error}); using local copy"
-                )),
-            },
-            None => UpdateOutcome {
-                data: Some(Err(format!(
-                    "{previous_error}; automatic download failed: {fetch_error} — \
-                     check the connection or run `zzzcap update` in {}",
-                    assets.display()
-                ))),
-                note: None,
-            },
-        },
-    }
 }
 
 /// What the capture thread needs. Bundled so [`run_session`] does not grow a
@@ -878,7 +619,6 @@ impl eframe::App for App {
     /// Runs once per frame even when the window is hidden — this is where the
     /// channels are drained.
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.poll_update();
         self.poll_app_update();
         self.drain();
     }
@@ -945,7 +685,7 @@ impl eframe::App for App {
 
         // Stream the console while capturing, and keep polling while the
         // background data update runs.
-        if self.capturing || self.updating || self.app_update_rx.is_some() {
+        if self.capturing || self.app_update_rx.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
     }
@@ -1047,16 +787,12 @@ impl App {
         }
     }
 
-    /// The second header line: what the background checks are doing, and the one
-    /// action they can lead to. It takes no room when there is nothing to say,
-    /// so an up-to-date install shows only the controls above it.
+    /// The second header line: what the build check is doing, and the one action
+    /// it can lead to. It takes no room when there is nothing to say, so an
+    /// up-to-date install shows only the controls above it. The data files are
+    /// part of the build, so a newer build is the only thing checked here.
     fn update_row(&mut self, ui: &mut egui::Ui) {
-        // A first-run data download owns the centre panel; no second spinner
-        // here competing with it.
-        if self.updating && self.data.is_none() {
-            return;
-        }
-        let busy = self.updating || self.app_update_rx.is_some();
+        let busy = self.app_update_rx.is_some();
         if !busy && self.app_update.is_none() && self.staged.is_none() && self.app_note.is_none() {
             return;
         }
@@ -1066,15 +802,10 @@ impl App {
         ui.horizontal(|ui| {
             if busy {
                 ui.spinner();
-                let label = if self.updating && self.app_update_rx.is_some() {
-                    "checking the data files and for a newer build…".to_string()
-                } else if self.updating {
-                    "checking the data files…".to_string()
-                } else {
-                    self.app_note
-                        .clone()
-                        .unwrap_or_else(|| "checking for a newer build…".to_string())
-                };
+                let label = self
+                    .app_note
+                    .clone()
+                    .unwrap_or_else(|| "checking for a newer build…".to_string());
                 ui.weak(label);
             } else if let Some(note) = &self.app_note {
                 ui.weak(note.clone());
@@ -1111,31 +842,16 @@ impl App {
         }
     }
 
-    /// The centre: the data-file error, the idle note, or the inventory.
+    /// The centre: the embedded-data error, the idle note, or the inventory.
     fn main_panel(&mut self, ui: &mut egui::Ui) {
-        if self.updating && self.data.is_none() {
-            ui.heading("Downloading data files…");
-            ui.label(
-                self.update_note
-                    .clone()
-                    .unwrap_or_else(|| "Fetching datamine.json, nap.json and names…".to_string()),
-            );
-            ui.label(format!("Target: {}", self.assets.display()));
-            ui.spinner();
-            return;
-        }
         if let Some(error) = self.data_error() {
-            ui.heading("Data files missing");
+            ui.heading("The embedded data did not load");
             ui.label(error);
-            ui.label(format!(
-                "The app tried to download datamine.json, nap.json and manifest.json into {} automatically.",
-                self.assets.display()
-            ));
-            if ui.button("Retry download / check for updates").clicked() {
-                self.data = None;
-                self.update_note = None;
-                self.begin_auto_update(true);
-            }
+            ui.label(
+                "datamine.json, nap.json and the name cache are compiled into this \
+                 build, so there is nothing to download: this is a broken build, and a \
+                 newer one is the fix.",
+            );
             return;
         }
 
@@ -1145,18 +861,6 @@ impl App {
                 "Press “Start capture”, then log into the game. The region is \
                       detected from the login automatically.",
             );
-            if self.updating {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(
-                        self.update_note
-                            .clone()
-                            .unwrap_or_else(|| "Checking for data updates…".to_string()),
-                    );
-                });
-            } else if let Some(note) = self.update_note.clone() {
-                ui.label(note);
-            }
             return;
         };
 
@@ -1189,7 +893,7 @@ impl App {
                 self.status.discs, self.status.engines, self.status.agents,
             ));
         }
-        // The file-export equivalent of `zzzcap export` with the window's
+        // The file-export equivalent of `zzzcli export` with the window's
         // Sync toggles: works with live export off, and after the capture
         // stopped, from the last published inventory.
         let can_copy = self.inventory.is_some() && self.data().is_some();

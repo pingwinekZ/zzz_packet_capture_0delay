@@ -94,7 +94,7 @@ impl HttpDownloader {
     pub fn with_timeout(timeout: Duration) -> Self {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(timeout))
-            .user_agent(concat!("zzzcap/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("zzzcli/", env!("CARGO_PKG_VERSION")))
             .build();
         Self {
             agent: config.into(),

@@ -42,11 +42,10 @@ use zzz_scan::{
 };
 
 /// Relative to this crate: `rust/crates/zzz-export`.
-const ASSETS: &str = "../../../assets";
 const DUMP: &str = "../../login_capture.json";
 const PARITY: &str = "../../testdata/parity";
 
-/// The region `rust/login_capture.json` was recorded in, as `zzzcap replay`
+/// The region `rust/login_capture.json` was recorded in, as `zzzcli replay`
 /// detects it.
 const REGION: &str = "Europe";
 
@@ -59,7 +58,7 @@ fn parity_path(name: &str) -> PathBuf {
 }
 
 fn assets() -> GameData {
-    GameData::load(&repo_path(ASSETS)).expect("the committed assets load")
+    GameData::load().expect("the data embedded in this build loads")
 }
 
 /// The inventory the recorded capture decodes to, or `None` when the dump is not
@@ -298,8 +297,7 @@ fn the_edge_cases_export_the_reference_bytes() {
     }
     if assets().nanoka.characters.is_empty() {
         eprintln!(
-            "skipping: assets/nanokaData.json is not present, so the export keys cannot be \
-             derived; run `zzzcap update`"
+            "skipping: this build carries no name cache, so the export keys cannot be derived"
         );
         return;
     }
@@ -357,8 +355,7 @@ fn the_recorded_capture_exports_the_reference_bytes() {
     }
     if assets().nanoka.characters.is_empty() {
         eprintln!(
-            "skipping: assets/nanokaData.json is not present, so the export keys cannot be \
-             derived; run `zzzcap update`"
+            "skipping: this build carries no name cache, so the export keys cannot be derived"
         );
         return;
     }

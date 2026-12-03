@@ -1,14 +1,13 @@
 [package]
 name = "zzz-cli"
-description = "zzzcap: capture, replay and inspect Zenless Zone Zero packet data"
+description = "zzzcli: capture, replay and inspect Zenless Zone Zero packet data"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-build = "build.rs"
 
 [[bin]]
-name = "zzzcap"
+name = "zzzcli"
 path = "src/main.rs"
 
 [dependencies]

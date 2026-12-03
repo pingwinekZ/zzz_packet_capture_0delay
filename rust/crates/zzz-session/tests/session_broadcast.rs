@@ -47,8 +47,7 @@ fn handshake(stream: &mut TcpStream) {
 
 #[test]
 fn session_broadcasts_snapshots_to_an_early_client() {
-    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
-    let data = zzz_gamedata::GameData::load(&assets).expect("committed assets load");
+    let data = zzz_gamedata::GameData::load().expect("the embedded data loads");
     let Some(dump) = recorded_dump() else {
         eprintln!("skipping: rust/login_capture.json is not present");
         return;
@@ -115,8 +114,7 @@ fn session_broadcasts_snapshots_to_an_early_client() {
 
 #[test]
 fn sync_toggles_apply_without_restart() {
-    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
-    let data = zzz_gamedata::GameData::load(&assets).expect("committed assets load");
+    let data = zzz_gamedata::GameData::load().expect("the embedded data loads");
     let Some(dump) = recorded_dump() else {
         eprintln!("skipping: rust/login_capture.json is not present");
         return;
@@ -176,8 +174,7 @@ fn the_login_baseline_is_not_logged_as_changes() {
     use std::sync::Mutex;
     use zzz_session::{Callbacks, LogEntry};
 
-    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../assets");
-    let data = zzz_gamedata::GameData::load(&assets).expect("committed assets load");
+    let data = zzz_gamedata::GameData::load().expect("the embedded data loads");
     let Some(dump) = recorded_dump() else {
         eprintln!("skipping: rust/login_capture.json is not present");
         return;

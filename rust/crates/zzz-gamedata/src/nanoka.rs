@@ -6,27 +6,16 @@
 //! game update introduces an id nanoka has not published yet. Here the lookups
 //! return `Option` so a brand-new agent degrades to an unnamed entry instead of
 //! taking the capture down with it.
+//!
+//! The tables are the committed `assets/nanokaData.json`, compiled into the
+//! build; this module only parses and reads them.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-pub const MANIFEST_URL: &str = "https://static.nanoka.cc/manifest.json";
-
-pub fn character_url(version: &str) -> String {
-    format!("https://static.nanoka.cc/zzz/{version}/character.json")
-}
-
-pub fn equipment_url(version: &str) -> String {
-    format!("https://static.nanoka.cc/zzz/{version}/equipment.json")
-}
-
-pub fn weapon_url(version: &str) -> String {
-    format!("https://static.nanoka.cc/zzz/{version}/weapon.json")
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
 pub struct Character {
     /// 0-based rarity, so `rank + 1` is the in-game star rating.
     #[serde(default)]
@@ -35,7 +24,7 @@ pub struct Character {
     pub en: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
 pub struct Weapon {
     #[serde(default)]
     pub rank: u32,
@@ -43,13 +32,13 @@ pub struct Weapon {
     pub en: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
 pub struct EquipmentName {
     #[serde(default)]
     pub name: String,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Default, PartialEq, Eq)]
 pub struct Equipment {
     #[serde(default)]
     pub en: EquipmentName,
@@ -59,56 +48,17 @@ pub type Characters = BTreeMap<u32, Character>;
 pub type Weapons = BTreeMap<u32, Weapon>;
 pub type Equipments = BTreeMap<u32, Equipment>;
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct NanokaData {
-    /// The `zzz.live` version these tables were fetched for.
+    /// The `zzz.live` version these tables were taken from.
     pub version: String,
     pub characters: Characters,
     pub weapons: Weapons,
     pub equipment: Equipments,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NanokaManifest {
-    pub zzz: NanokaZzz,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
-pub struct NanokaZzz {
-    #[serde(default)]
-    pub live: String,
-}
-
-impl NanokaManifest {
-    pub fn parse(json: &str) -> Result<Self, serde_json::Error> {
-        let zzz = serde_json::from_str::<NanokaZzzWrapper>(json)?.zzz;
-        Ok(Self { zzz })
-    }
-}
-
-#[derive(Deserialize)]
-struct NanokaZzzWrapper {
-    #[serde(default)]
-    zzz: NanokaZzz,
-}
-
 impl NanokaData {
-    /// Build from the three per-version files.
-    pub fn from_json(
-        version: &str,
-        characters: &str,
-        weapons: &str,
-        equipment: &str,
-    ) -> Result<Self, serde_json::Error> {
-        Ok(Self {
-            version: version.to_string(),
-            characters: serde_json::from_str(characters)?,
-            weapons: serde_json::from_str(weapons)?,
-            equipment: serde_json::from_str(equipment)?,
-        })
-    }
-
     pub fn character_name(&self, id: u32) -> Option<&str> {
         self.characters.get(&id).map(|c| c.en.as_str())
     }
@@ -148,13 +98,21 @@ impl fmt::Display for NanokaData {
 mod tests {
     use super::*;
 
-    #[test]
-    fn parses_the_three_files() {
-        let characters = r#"{"1581":{"rank":4,"en":"Yixuan"},"1441":{"rank":3,"en":"Anby"}}"#;
-        let weapons = r#"{"14911":{"rank":4,"en":"Boisterous Echoes"}}"#;
-        let equipment = r#"{"31000":{"en":{"name":"Branch & Blade Song"}}}"#;
+    /// The shape `assets/nanokaData.json` has: the three tables under one
+    /// object, plus the version they were taken from.
+    fn parse(json: &str) -> NanokaData {
+        serde_json::from_str(json).expect("nanoka data")
+    }
 
-        let data = NanokaData::from_json("3.2", characters, weapons, equipment).unwrap();
+    #[test]
+    fn looks_up_names_and_one_based_rarity() {
+        let data = parse(
+            r#"{"version":"3.2",
+                "characters":{"1581":{"rank":4,"en":"Yixuan"},"1441":{"rank":3,"en":"Anby"}},
+                "weapons":{"14911":{"rank":4,"en":"Boisterous Echoes"}},
+                "equipment":{"31000":{"en":{"name":"Branch & Blade Song"}}}}"#,
+        );
+
         assert_eq!(data.character_name(1581), Some("Yixuan"));
         // rank is 0-based in the source data; the export filter wants 1-based.
         assert_eq!(data.character_rarity(1581), Some(5));
@@ -167,7 +125,7 @@ mod tests {
     #[test]
     fn unknown_ids_return_none_instead_of_panicking() {
         // This is the case the C++ `std::map::at` throws on.
-        let data = NanokaData::from_json("3.2", "{}", "{}", "{}").unwrap();
+        let data = parse(r#"{"version":"3.2"}"#);
         assert_eq!(data.character_name(9999), None);
         assert_eq!(data.character_rarity(9999), None);
         assert_eq!(data.weapon_name(9999), None);
@@ -179,38 +137,12 @@ mod tests {
         // The live files carry more per entry than we read, and glaze is
         // configured with error_on_unknown_keys = false; serde ignores extras by
         // default, so the same data must still parse.
-        let characters =
-            r#"{"1581":{"rank":4,"en":"Yixuan","extra":{"nested":true},"tags":["a"]}}"#;
-        let data = NanokaData::from_json("3.2", characters, "{}", "{}").unwrap();
+        let data = parse(
+            r#"{"characters":{"1581":{"rank":4,"en":"Yixuan","extra":{"nested":true},"tags":["a"]}}}"#,
+        );
         assert_eq!(data.character_name(1581), Some("Yixuan"));
 
-        let characters = r#"{"1581":{"en":"Yixuan"}}"#;
-        let data = NanokaData::from_json("3.2", characters, "{}", "{}").unwrap();
+        let data = parse(r#"{"characters":{"1581":{"en":"Yixuan"}}}"#);
         assert_eq!(data.character_rarity(1581), Some(1));
-    }
-
-    #[test]
-    fn parses_the_nanoka_manifest() {
-        let manifest = NanokaManifest::parse(r#"{"zzz":{"live":"3.2"},"other":1}"#).unwrap();
-        assert_eq!(manifest.zzz.live, "3.2");
-        // A missing zzz block must not fail; the C++ falls back to an empty one.
-        let manifest = NanokaManifest::parse("{}").unwrap();
-        assert!(manifest.zzz.live.is_empty());
-    }
-
-    #[test]
-    fn builds_the_versioned_urls() {
-        assert_eq!(
-            character_url("3.2"),
-            "https://static.nanoka.cc/zzz/3.2/character.json"
-        );
-        assert_eq!(
-            weapon_url("3.2"),
-            "https://static.nanoka.cc/zzz/3.2/weapon.json"
-        );
-        assert_eq!(
-            equipment_url("3.2"),
-            "https://static.nanoka.cc/zzz/3.2/equipment.json"
-        );
     }
 }

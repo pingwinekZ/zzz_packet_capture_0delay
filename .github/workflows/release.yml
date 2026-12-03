@@ -1,15 +1,19 @@
 # Builds the Windows and Linux releases and publishes them.
 #
-# Push a tag like `v0.1.0` to build and publish a GitHub release with the
-# ready-to-run archives. "Run workflow" builds the same archives without
-# publishing, as downloadable artifacts — useful for a pre-tag check.
+# Push a tag like `v0.1.0` to build and publish a GitHub release. "Run workflow"
+# builds the same files without publishing, as downloadable artifacts — useful
+# for a pre-tag check.
 #
-# Windows live capture needs WinDivert, which is fetched and staged next to the
-# executables. Linux live capture uses libpcap: the job installs its headers to
-# build and bundles the shared library next to the binaries, because Debian and
-# Ubuntu call it libpcap.so.0.8 while Fedora and Arch call it libpcap.so.1. The
-# Linux job runs on 22.04 rather than `-latest` so the binaries only require
-# glibc 2.35 and run on current stable distros.
+# The Windows download is `zzzgui.exe` on its own, not an archive: the data files
+# are compiled in (`zzz-gamedata`) and the WinDivert driver is embedded too
+# (`zzz-capture` writes it beside the exe on the first capture). Nothing else is
+# unpacked, downloaded or kept in step with the manifest.
+#
+# Linux still ships an archive, because live capture uses libpcap and the job
+# installs its headers to build and bundles the shared library next to the
+# binaries: Debian and Ubuntu call it libpcap.so.0.8 while Fedora and Arch call
+# it libpcap.so.1. The Linux job runs on 22.04 rather than `-latest` so the
+# binaries only require glibc 2.35 and run on current stable distros.
 
 name: release
 
@@ -72,22 +76,17 @@ jobs:
         run: cargo build --release -p zzz-cli -p zzz-gui
         working-directory: rust
 
-      - name: Stage package
+      # Everything a release carries: the binaries the updater swaps in. The data
+      # files and the WinDivert driver are compiled into them.
+      - name: Stage the release files
         run: |
-          New-Item -ItemType Directory dist/assets -Force | Out-Null
-          Copy-Item rust/target/release/zzzgui.exe, rust/target/release/zzzcap.exe, rust/target/release/WinDivert.dll, rust/target/release/WinDivert64.sys dist/
-          Copy-Item assets/datamine.json, assets/nap.json, assets/manifest.json dist/assets/
-          # The name cache is fetched on first start when absent; ship it when
-          # present so a fresh install works fully offline.
-          if (Test-Path assets/nanokaData.json) { Copy-Item assets/nanokaData.json dist/assets/ }
-          Compress-Archive -Path dist/* -DestinationPath dist/zzz-packet-capture-0delay-win64.zip
+          New-Item -ItemType Directory dist -Force | Out-Null
+          Copy-Item rust/target/release/zzzgui.exe, rust/target/release/zzzcli.exe dist/
 
-      # The updater needs the executables themselves, not the archive: it
-      # downloads one file and renames it over the old one in place.
       - name: Write the update manifest fragment
         run: |
           $files = [ordered]@{}
-          foreach ($name in @('zzzgui.exe', 'zzzcap.exe')) {
+          foreach ($name in @('zzzgui.exe', 'zzzcli.exe')) {
             $files[$name] = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLower()
           }
           $files | ConvertTo-Json | Set-Content -Encoding utf8 dist/windows.json
@@ -98,9 +97,8 @@ jobs:
         with:
           name: zzz-packet-capture-0delay-win64
           path: |
-            dist/zzz-packet-capture-0delay-win64.zip
             dist/zzzgui.exe
-            dist/zzzcap.exe
+            dist/zzzcli.exe
             dist/windows.json
 
   build-linux:
@@ -144,29 +142,25 @@ jobs:
 
       - name: Stage package
         run: |
-          mkdir -p dist-linux/assets dist-linux/lib
-          cp rust/target/release/zzzcap rust/target/release/zzzgui dist-linux/
+          mkdir -p dist-linux/lib
+          cp rust/target/release/zzzcli rust/target/release/zzzgui dist-linux/
           cp /usr/lib/x86_64-linux-gnu/libpcap.so.0.8 dist-linux/lib/
           # libpcap is BSD-3-Clause; ship its notice with the copy.
           cp /usr/share/doc/libpcap0.8/copyright dist-linux/lib/libpcap.COPYRIGHT
-          cp assets/datamine.json assets/nap.json assets/manifest.json dist-linux/assets/
-          # The name cache is fetched on first start when absent; ship it when
-          # present so a fresh install works fully offline.
-          if [ -f assets/nanokaData.json ]; then cp assets/nanokaData.json dist-linux/assets/; fi
           # Prove the bundled library is what the loader finds, without root.
-          readelf -d dist-linux/zzzcap | grep -E '(RPATH|RUNPATH).*\$ORIGIN/lib'
-          ldd dist-linux/zzzcap | grep 'libpcap.so.0.8 => .*dist-linux/lib'
-          dist-linux/zzzcap --help > /dev/null
+          readelf -d dist-linux/zzzcli | grep -E '(RPATH|RUNPATH).*\$ORIGIN/lib'
+          ldd dist-linux/zzzcli | grep 'libpcap.so.0.8 => .*dist-linux/lib'
+          dist-linux/zzzcli --help > /dev/null
           mkdir -p dist
           tar -C dist-linux -czf dist/zzz-packet-capture-linux-x86_64.tar.gz .
 
       # Raw binaries for the updater, next to the archive for new installs.
       - name: Write the update manifest fragment
         run: |
-          cp dist-linux/zzzgui dist-linux/zzzcap dist/
-          printf '{\n  "zzzgui": "%s",\n  "zzzcap": "%s"\n}\n' \
+          cp dist-linux/zzzgui dist-linux/zzzcli dist/
+          printf '{\n  "zzzgui": "%s",\n  "zzzcli": "%s"\n}\n' \
             "$(sha256sum dist/zzzgui | cut -d' ' -f1)" \
-            "$(sha256sum dist/zzzcap | cut -d' ' -f1)" > dist/linux.json
+            "$(sha256sum dist/zzzcli | cut -d' ' -f1)" > dist/linux.json
           cat dist/linux.json
 
       - name: Upload artifact
@@ -176,7 +170,7 @@ jobs:
           path: |
             dist/zzz-packet-capture-linux-x86_64.tar.gz
             dist/zzzgui
-            dist/zzzcap
+            dist/zzzcli
             dist/linux.json
 
   publish:
@@ -184,7 +178,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
-      - name: Download release archives
+      - name: Download the built files
         uses: actions/download-artifact@v4
         with:
           pattern: zzz-packet-capture-*
@@ -211,9 +205,8 @@ jobs:
           files: |
             dist/latest.json
             dist/zzzgui.exe
-            dist/zzzcap.exe
+            dist/zzzcli.exe
             dist/zzzgui
-            dist/zzzcap
-            dist/zzz-packet-capture-0delay-win64.zip
+            dist/zzzcli
             dist/zzz-packet-capture-linux-x86_64.tar.gz
           generate_release_notes: true

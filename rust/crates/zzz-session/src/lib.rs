@@ -1,7 +1,7 @@
 //! The GUI's live pipeline: packets in, the region detected, the inventory
 //! extracted, snapshots served, every change logged.
 //!
-//! `zzzcap live` does not run this; it has its own pipeline in `zzz-cli`. What
+//! `zzzcli live` does not run this; it has its own pipeline in `zzz-cli`. What
 //! keeps the two front ends' payloads in step is that both build them with
 //! [`zzz_export::Izod::for_live`].
 //!
@@ -376,8 +376,8 @@ impl<'a> Session<'a> {
     }
 
     /// Turns raw `ItemChange`s into named log lines and hands them to the
-    /// callback. Names come from the nanoka tables, so a game update that adds a
-    /// new agent shows its id until `zzzcap update` runs.
+    /// callback. Names come from the nanoka tables compiled into the build, so a
+    /// game update that adds an agent shows its id until a newer build runs.
     fn record_changes(&mut self, changes: Vec<ItemChange>) {
         if changes.is_empty() {
             return;

@@ -15,6 +15,7 @@
 //!   device), so [`link`] strips that header before [`packet`] sees the IP
 //!   packet.
 
+pub mod driver;
 pub mod dump;
 pub mod link;
 pub mod packet;
@@ -109,13 +110,16 @@ impl CaptureError {
             Self::OpenFailed { code: 577, .. } | Self::OpenFailed { code: 1275, .. } => {
                 Some("the WinDivert driver could not be loaded; check WinDivert64.sys sits next to the executable and that driver signature enforcement has not been changed")
             }
-            Self::DllMissing => {
-                Some("build with `cargo build -p zzz-cli` so the build script copies WinDivert.dll into the target directory")
-            }
+            Self::DllMissing => Some(
+                "WinDivert.dll has to sit next to the executable, and this build carries it: \
+                 the app writes it there when a capture starts, so the folder could not be \
+                 written — run elevated (capture needs it anyway), or copy WinDivert.dll and \
+                 WinDivert64.sys there yourself",
+            ),
             #[cfg(target_os = "linux")]
             Self::PermissionDenied { .. } => Some(
                 "live capture needs raw-socket access: run as root, or grant it once with \
-                 `sudo setcap cap_net_raw,cap_net_admin=eip <path to zzzcap>` (and to zzzgui \
+                 `sudo setcap cap_net_raw,cap_net_admin=eip <path to zzzcli>` (and to zzzgui \
                  if you use the window)",
             ),
             #[cfg(target_os = "linux")]

@@ -1,7 +1,7 @@
 //! The live server, driven through the real command line.
 //!
 //! `zzz-live`'s own tests check the protocol against a client written for them,
-//! which cannot catch a mistake in how `zzzcap live` *wires* the pieces: the
+//! which cannot catch a mistake in how `zzzcli live` *wires* the pieces: the
 //! region detection, the snapshot callback, the payload rules. So this runs the
 //! built binary on the recorded login and speaks to it over a socket, which is
 //! what the optimizer does.
@@ -17,7 +17,6 @@ use std::time::{Duration, Instant};
 
 /// Relative to this crate: `rust/crates/zzz-cli`.
 const DUMP: &str = "../../login_capture.json";
-const ASSETS: &str = "../../../assets";
 
 /// Ports of our own, away from the reference's 23313 — a real session may be
 /// using that one while this runs.
@@ -35,10 +34,6 @@ fn recorded_dump() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-fn assets() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join(ASSETS)
-}
-
 /// Kills the server even when the assertions above it fail.
 struct Serving(Child);
 
@@ -50,13 +45,11 @@ impl Drop for Serving {
 }
 
 fn serve(dump: &Path, port: u16, extra: &[&str]) -> Serving {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_zzzcap"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zzzcli"));
     command
         .arg("live")
         .arg("--in")
         .arg(dump)
-        .arg("--assets")
-        .arg(assets())
         .arg("--ws-port")
         .arg(port.to_string())
         // The server's own lines are worth seeing when this fails, and a pipe
@@ -66,29 +59,27 @@ fn serve(dump: &Path, port: u16, extra: &[&str]) -> Serving {
     for argument in extra {
         command.arg(argument);
     }
-    Serving(command.spawn().expect("the zzzcap binary starts"))
+    Serving(command.spawn().expect("the zzzcli binary starts"))
 }
 
-/// What `zzzcap export` writes for the same dump and flags, which is what a live
+/// What `zzzcli export` writes for the same dump and flags, which is what a live
 /// payload is compared against, so no test here depends on the recording's
 /// counts.
 fn export(dump: &Path, extra: &[&str]) -> serde_json::Value {
     let output = export_command(dump, Path::new("-"), extra)
         .stderr(Stdio::inherit())
         .output()
-        .expect("the zzzcap binary runs");
+        .expect("the zzzcli binary runs");
     assert!(output.status.success(), "export failed: {}", output.status);
     serde_json::from_slice(&output.stdout).expect("the export is JSON")
 }
 
 fn export_command(dump: &Path, out: &Path, extra: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_zzzcap"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_zzzcli"));
     command
         .arg("export")
         .arg("--in")
         .arg(dump)
-        .arg("--assets")
-        .arg(assets())
         .arg("--out")
         .arg(out)
         .args(extra);
@@ -100,7 +91,7 @@ struct Scratch(PathBuf);
 
 impl Scratch {
     fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("zzzcap-{name}-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("zzzcli-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&path).expect("create the scratch directory");
         Self(path)
     }
@@ -373,7 +364,7 @@ fn the_out_file_is_what_export_writes() {
 
         let status = export_command(&dump, &exported, flags)
             .status()
-            .expect("the zzzcap binary runs");
+            .expect("the zzzcli binary runs");
         assert!(status.success(), "export {flags:?} failed: {status}");
 
         let written = std::fs::read(&live)

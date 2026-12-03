@@ -21,7 +21,6 @@ use zzz_scan::Scanner;
 
 /// Relative to this crate: `rust/crates/zzz-cli`.
 const DUMP: &str = "../../login_capture.json";
-const ASSETS: &str = "../../../assets";
 
 fn recorded_dump() -> Option<Dump> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(DUMP);
@@ -32,8 +31,7 @@ fn recorded_dump() -> Option<Dump> {
 }
 
 fn assets() -> GameData {
-    GameData::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join(ASSETS))
-        .expect("the committed assets load")
+    GameData::load().expect("the data embedded in this build loads")
 }
 
 #[test]

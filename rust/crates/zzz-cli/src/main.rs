@@ -1,4 +1,4 @@
-//! `zzzcap` — the console front end.
+//! `zzzcli` — the console front end.
 //!
 //! Everything the tool does is available from here, so a game update can be
 //! investigated without the GUI: capture a session, replay a recorded dump,
@@ -17,7 +17,7 @@ use clap::{Args, Parser, Subcommand};
 use zzz_capture::{Capture, Dump, Packet, GAME_PORT};
 use zzz_crypto::xorpad::XorPad;
 use zzz_export::{ExportSettings, Izod, NanokaNames};
-use zzz_gamedata::{GameData, HttpFetcher};
+use zzz_gamedata::GameData;
 use zzz_scan::{rarity_key, DecodeEvent, DiscStat, Scanner};
 use zzz_wire::{Message, Value};
 
@@ -30,7 +30,7 @@ const CHECKPOINT: Duration = Duration::from_secs(2);
 
 #[derive(Parser)]
 #[command(
-    name = "zzzcap",
+    name = "zzzcli",
     about = "Zenless Zone Zero packet capture",
     version = zzz_update::VERSION
 )]
@@ -59,9 +59,6 @@ enum Command {
         /// Dump to read, as written by `capture` or by the C++ build.
         #[arg(long = "in", default_value = "captured_packets.json")]
         input: PathBuf,
-        /// Directory holding `datamine.json` and `nap.json`.
-        #[arg(long, default_value = "../assets")]
-        assets: PathBuf,
         /// Region whose `xorSeeds` entry this capture used. Tried and scored if
         /// omitted, which is almost always what you want.
         #[arg(long)]
@@ -90,9 +87,6 @@ enum Command {
         /// Dump to read, as written by `capture` or by the C++ build.
         #[arg(long = "in", default_value = "captured_packets.json")]
         input: PathBuf,
-        /// Directory holding `datamine.json` and `nap.json`.
-        #[arg(long, default_value = "../assets")]
-        assets: PathBuf,
         /// Region whose `xorSeeds` entry this capture used. Tried and scored if
         /// omitted, which is almost always what you want.
         #[arg(long)]
@@ -118,9 +112,6 @@ enum Command {
         /// Dump to read, as written by `capture` or by the C++ build.
         #[arg(long = "in", default_value = "captured_packets.json")]
         input: PathBuf,
-        /// Directory holding `datamine.json` and `nap.json`.
-        #[arg(long, default_value = "../assets")]
-        assets: PathBuf,
         /// Region whose `xorSeeds` entry this capture used. Tried and scored if
         /// omitted.
         #[arg(long)]
@@ -146,9 +137,6 @@ enum Command {
     /// The category and equip-status filters apply as they do for `export`,
     /// with the same flags and defaults.
     Live {
-        /// Directory holding `datamine.json` and `nap.json`.
-        #[arg(long, default_value = "../assets")]
-        assets: PathBuf,
         /// Stream this recorded dump instead of capturing from the game. It is
         /// fed as fast as it reads, so this is how the server is exercised
         /// without the game running — and on a host without live capture, the
@@ -191,13 +179,6 @@ enum Command {
         /// Only report whether a newer release exists; download nothing.
         #[arg(long)]
         check: bool,
-    },
-    /// Refresh the data files from their published copies: `manifest.json`,
-    /// `datamine.json`, `nap.json` and the nanoka name cache.
-    Update {
-        /// Directory holding the data files.
-        #[arg(long, default_value = "../assets")]
-        assets: PathBuf,
     },
 }
 
@@ -253,20 +234,12 @@ fn main() -> ExitCode {
         Command::Capture { port, out, seconds } => report(capture(port, &out, seconds)),
         Command::Replay {
             input,
-            assets,
             region,
             seed,
             discs,
-        } => report(replay(
-            &input,
-            &assets,
-            region.as_deref(),
-            seed.as_deref(),
-            discs,
-        )),
+        } => report(replay(&input, region.as_deref(), seed.as_deref(), discs)),
         Command::Probe {
             input,
-            assets,
             region,
             seed,
             cmds,
@@ -274,7 +247,6 @@ fn main() -> ExitCode {
             depth,
         } => report(probe(
             &input,
-            &assets,
             region.as_deref(),
             seed.as_deref(),
             &cmds,
@@ -283,21 +255,18 @@ fn main() -> ExitCode {
         )),
         Command::Export {
             input,
-            assets,
             region,
             seed,
             out,
             selection,
         } => report(export(
             &input,
-            &assets,
             region.as_deref(),
             seed.as_deref(),
             &out,
             ExportSettings::from(&selection),
         )),
         Command::Live {
-            assets,
             input,
             region,
             seed,
@@ -307,7 +276,6 @@ fn main() -> ExitCode {
             selection,
             seconds,
         } => report(live(LiveOptions {
-            assets: &assets,
             input: input.as_deref(),
             region: region.as_deref(),
             seed: seed.as_deref(),
@@ -318,15 +286,14 @@ fn main() -> ExitCode {
             seconds,
         })),
         Command::SelfUpdate { check } => report(self_update(check)),
-        Command::Update { assets } => report(update(&assets)),
     }
 }
 
-/// `zzzcap self-update`: replace this build with the newest release.
+/// `zzzcli self-update`: replace this build with the newest release.
 ///
 /// The same crate the GUI uses, so the verification and the Windows rename
 /// dance are shared; the difference is that nothing is restarted here. The
-/// running `zzzcap` is renamed out of the way and the new one takes its place.
+/// running `zzzcli` is renamed out of the way and the new one takes its place.
 fn self_update(check_only: bool) -> Result<(), String> {
     println!(
         "installed:  {} ({})",
@@ -339,7 +306,8 @@ fn self_update(check_only: bool) -> Result<(), String> {
     );
 
     let downloader = zzz_update::HttpDownloader::new();
-    let update = match zzz_update::check(&downloader) {
+    // `None`: this install has both binaries — `zzzcli` is the one running.
+    let update = match zzz_update::check(&downloader, None) {
         Ok(update) => match update {
             Some(update) => update,
             None => {
@@ -357,7 +325,7 @@ fn self_update(check_only: bool) -> Result<(), String> {
     println!("latest:     {}", update.version);
     if check_only {
         println!();
-        println!("Run `zzzcap self-update` to install it.");
+        println!("Run `zzzcli self-update` to install it.");
         return Ok(());
     }
 
@@ -386,86 +354,6 @@ fn self_update(check_only: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// `zzzcap update`: pull the data files the parser depends on.
-///
-/// Called this rather than "download" because the files are replacements, not
-/// additions: what matters is which ones actually differ, which is why the bytes
-/// are compared before and after rather than trusting that "fetched" means
-/// "changed".
-fn update(assets: &Path) -> Result<(), String> {
-    const FILES: [&str; 4] = [
-        zzz_gamedata::MANIFEST_FILE,
-        zzz_gamedata::DATAMINE_FILE,
-        zzz_gamedata::PROTO_FILE,
-        zzz_gamedata::NANOKA_FILE,
-    ];
-
-    let before: Vec<Option<Vec<u8>>> = FILES
-        .iter()
-        .map(|name| std::fs::read(assets.join(name)).ok())
-        .collect();
-
-    println!("Refreshing {} from the published copies", assets.display());
-    let report = zzz_gamedata::refresh(assets, &HttpFetcher::new()).map_err(|error| {
-        format!(
-            "{error}\n       nothing was left half-written: each file is parsed before it replaces the cache"
-        )
-    })?;
-
-    for (name, previous) in FILES.iter().zip(&before) {
-        // A file that was refused is reported in its own block below, with the
-        // reason; saying "already current" about it here would be a lie.
-        if report.kept_local_names().contains(name) {
-            continue;
-        }
-        if report.held_back.contains(name) {
-            println!(
-                "  {name:<18} held back: the other half of the pair was refused, and the two\n                     have to come from the same game version"
-            );
-            continue;
-        }
-        if !report.updated_files.contains(name) {
-            // nanoka is only rewritten when its version differs from live, so
-            // "already current" is the normal outcome for a second run.
-            println!("  {name:<18} already current");
-            continue;
-        }
-        let after = std::fs::read(assets.join(name)).ok();
-        let state = match previous {
-            Some(previous) if after.as_ref() == Some(previous) => {
-                "rewritten, byte for byte the same"
-            }
-            Some(_) => "updated",
-            None => "added",
-        };
-        println!("  {name:<18} {state}");
-    }
-
-    for (name, reasons) in &report.kept_local {
-        println!("  {name:<18} kept the local copy — the published one is not usable:");
-        for reason in reasons.iter().take(6) {
-            println!("                     {reason}");
-        }
-        if reasons.len() > 6 {
-            println!("                     ...and {} more", reasons.len() - 6);
-        }
-    }
-
-    match report.version {
-        Some(version) => println!("  data version:      {version}"),
-        None => println!("  data version:      not reported"),
-    }
-    if let Some(nanoka) = report.nanoka_version {
-        println!("  nanoka version:    {nanoka}");
-    }
-    if report.updated_files.is_empty() && report.kept_local.is_empty() {
-        println!("Nothing needed updating.");
-    } else {
-        println!("Done; `replay` will use these files.");
-    }
-    Ok(())
-}
-
 fn report(result: Result<(), String>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -476,8 +364,24 @@ fn report(result: Result<(), String>) -> ExitCode {
     }
 }
 
+/// Opens the capture backend, first writing the embedded driver beside this
+/// executable when it is not there yet.
+///
+/// WinDivert ships inside both binaries, so a `zzzcli.exe` from the release page
+/// supplies its own `WinDivert.dll` and `WinDivert64.sys` the same way the window
+/// does. A failed write is only a warning: [`Capture::open`] then reports the real
+/// problem along with its hint.
+fn open_capture(port: u16) -> Result<Capture, String> {
+    match zzz_capture::driver::install_driver() {
+        Ok(written) if !written.is_empty() => println!("unpacked {}", written.join(", ")),
+        Ok(_) => {}
+        Err(error) => eprintln!("warning: could not unpack the capture driver ({error})"),
+    }
+    Capture::open(port).map_err(describe)
+}
+
 fn capture(port: u16, out: &Path, seconds: u64) -> Result<(), String> {
-    let capture = Capture::open(port).map_err(describe)?;
+    let capture = open_capture(port)?;
 
     println!("Listening for UDP port {port}");
     println!("  filter:        {}", Capture::port_filter(port));
@@ -793,7 +697,6 @@ fn structure_report(dump: &Dump) {
 
 fn replay(
     input: &Path,
-    assets: &Path,
     region: Option<&str>,
     seed: Option<&str>,
     list_discs: bool,
@@ -832,11 +735,10 @@ fn replay(
     );
     structure_report(&dump);
 
-    let data = GameData::load(assets).map_err(|error| error.to_string())?;
+    let data = GameData::load().map_err(|error| error.to_string())?;
     let candidates = candidate_seeds(&data, region, seed)?;
     println!(
-        "\nDecoding against {} ({} regions)",
-        assets.display(),
+        "\nDecoding against the embedded data ({} regions)",
         data.datamine.xor_seeds.len()
     );
 
@@ -858,7 +760,7 @@ fn replay(
     Ok(())
 }
 
-/// `zzzcap probe`: the protobuf in this dump, as it actually is.
+/// `zzzcli probe`: the protobuf in this dump, as it actually is.
 ///
 /// The catalogue is a map of the capture: one line per command with its
 /// obfuscated name and the field numbers it carries. That is enough to spot the
@@ -867,7 +769,6 @@ fn replay(
 /// `uint32` list — without decoding anything by hand.
 fn probe(
     input: &Path,
-    assets: &Path,
     region: Option<&str>,
     seed: Option<&str>,
     only: &[u16],
@@ -878,7 +779,7 @@ fn probe(
     if dump.is_empty() {
         return Err(format!("{}: the dump has no packets", input.display()));
     }
-    let data = GameData::load(assets).map_err(|error| error.to_string())?;
+    let data = GameData::load().map_err(|error| error.to_string())?;
     let candidates = candidate_seeds(&data, region, seed)?;
     let (chosen, detection) = choose_seed(&dump, &data, &candidates);
     for line in &detection {
@@ -1100,14 +1001,14 @@ fn hex_preview(bytes: &[u8]) -> String {
     }
 }
 
-/// A dry run of `zzzcap export` with its default settings.
+/// A dry run of `zzzcli export` with its default settings.
 ///
 /// The inventory above already says how much was extracted; what this adds is
 /// whether the *export* can be produced from it at all, which fails for a name
 /// the nanoka tables do not have — better to find that out here, with the rest
 /// of the diagnosis, than at the moment you try to import the file.
 fn report_export(data: &GameData, scanner: &Scanner<'_>) {
-    println!("\nExport (this is what `zzzcap export` would write with its default filters)");
+    println!("\nExport (this is what `zzzcli export` would write with its default filters)");
     match Izod::from_inventory(
         scanner.inventory(),
         &NanokaNames(&data.nanoka),
@@ -1123,14 +1024,13 @@ fn report_export(data: &GameData, scanner: &Scanner<'_>) {
     }
 }
 
-/// `zzzcap export`: decode a dump and write the ZOD JSON directly.
+/// `zzzcli export`: decode a dump and write the ZOD JSON directly.
 ///
 /// The report goes to stderr when the JSON goes to stdout, so
-/// `zzzcap export --in capture.json > zod.json` leaves a file the optimizer can
+/// `zzzcli export --in capture.json > zod.json` leaves a file the optimizer can
 /// read with nothing in front of it.
 fn export(
     input: &Path,
-    assets: &Path,
     region: Option<&str>,
     seed: Option<&str>,
     out: &str,
@@ -1146,7 +1046,7 @@ fn export(
     };
 
     let dump = Dump::load(input).map_err(|error| error.to_string())?;
-    let data = GameData::load(assets).map_err(|error| error.to_string())?;
+    let data = GameData::load().map_err(|error| error.to_string())?;
     let candidates = candidate_seeds(&data, region, seed)?;
     let (chosen, detection) = choose_seed(&dump, &data, &candidates);
     for line in detection {
@@ -1185,7 +1085,7 @@ fn export(
         return Err(format!(
             "{label} ({seed_value:016X}) produced no session key and no inventory \
              ({} messages decoded, {} bodies that did not parse): either this is the wrong \
-             region, or the capture has no login in it — `zzzcap replay --in {}` reports which",
+             region, or the capture has no login in it — `zzzcli replay --in {}` reports which",
             stats.decoded,
             stats.proto_failures,
             input.display(),
@@ -1272,10 +1172,9 @@ const LIVE_DETECT_LIMIT: usize = 4000;
 /// game to log in should not look hung.
 const LIVE_PROGRESS: Duration = Duration::from_secs(5);
 
-/// What `zzzcap live` was asked to do. The fields mirror the flags, which is why
+/// What `zzzcli live` was asked to do. The fields mirror the flags, which is why
 /// this is a struct rather than a long argument list.
 struct LiveOptions<'a> {
-    assets: &'a Path,
     input: Option<&'a Path>,
     region: Option<&'a str>,
     seed: Option<&'a str>,
@@ -1289,7 +1188,7 @@ struct LiveOptions<'a> {
     seconds: u64,
 }
 
-/// `zzzcap live`: serve the inventory to the optimizer as it is captured.
+/// `zzzcli live`: serve the inventory to the optimizer as it is captured.
 ///
 /// The port and the payload are the reference's: the server comes from
 /// `websocketServer.hpp`, and each snapshot is `makeLiveZodJson` — see
@@ -1301,7 +1200,6 @@ struct LiveOptions<'a> {
 /// built from the same settings and rewritten whenever the payload changes.
 fn live(options: LiveOptions<'_>) -> Result<(), String> {
     let LiveOptions {
-        assets,
         input,
         region,
         seed,
@@ -1312,7 +1210,7 @@ fn live(options: LiveOptions<'_>) -> Result<(), String> {
         seconds,
     } = options;
 
-    let data = GameData::load(assets).map_err(|error| error.to_string())?;
+    let data = GameData::load().map_err(|error| error.to_string())?;
     let candidates = candidate_seeds(&data, region, seed)?;
 
     let server = zzz_live::Server::new();
@@ -1709,7 +1607,7 @@ fn extractions(scanner: &Scanner<'_>) -> u64 {
 }
 
 fn stream_device(session: &mut Live<'_>, port: u16, seconds: u64) -> Result<(), String> {
-    let capture = Capture::open(port).map_err(describe)?;
+    let capture = open_capture(port)?;
     println!("  filter:      {}", Capture::port_filter(port));
     if seconds > 0 {
         println!("  auto-stop:   {seconds}s");
@@ -2002,9 +1900,7 @@ fn report_inventory(data: &GameData, scanner: &Scanner<'_>, list_discs: bool) {
     println!("  agents:     {}", inventory.agents.len());
     let names_available = !data.nanoka.characters.is_empty();
     if !names_available {
-        println!(
-            "  names:      unavailable (assets/nanokaData.json is missing), showing ids;\n              run `zzzcap update` to fetch names"
-        );
+        println!("  names:      unavailable (this build carries no name cache), showing ids");
     }
     if dangling > 0 {
         println!(
@@ -2216,7 +2112,7 @@ mod tests {
     #[test]
     fn write_atomically_replaces_the_file_and_leaves_no_temporary_behind() {
         let dir =
-            std::env::temp_dir().join(format!("zzzcap-write-atomically-{}", std::process::id()));
+            std::env::temp_dir().join(format!("zzzcli-write-atomically-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create the scratch directory");
         let path = dir.join("zod.json");
 

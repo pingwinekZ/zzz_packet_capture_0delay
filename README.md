@@ -12,9 +12,9 @@ Features of the fork are:
 # Usage
 
 ## Windows
-- Download the latest `win64` archive from the [releases page](https://github.com/pingwinekZ/zzz_packet_capture_0delay/releases)
-- Extract the archive to a folder of your choice and start `zzzgui.exe` **as administrator** (capturing needs the WinDivert driver, which only loads elevated)
-- On first start the app downloads `datamine.json`, `nap.json`, `manifest.json` and the name cache into `../assets` by itself
+- Download `zzzgui.exe` from the [releases page](https://github.com/pingwinekZ/zzz_packet_capture_0delay/releases) — it is the whole Windows download, there is no archive to unpack
+- Put it in a folder of your choice and start it **as administrator** (capturing needs the WinDivert driver, which only loads elevated)
+- Everything it needs is inside the executable: the WinDivert driver is written next to it on the first capture, and `datamine.json`, `nap.json` and the name cache are compiled in
 - Press "Start capture", then start the game and log in — the region is detected automatically
 - Turn on "Live export" before capturing to serve the inventory to the optimizer at `ws://127.0.0.1:23313/ws` **OR** press "Copy ZOD JSON" to copy the optimizer import to the clipboard
 
@@ -22,28 +22,29 @@ Features of the fork are:
 - Download the latest `linux-x86_64` archive from the [releases page](https://github.com/pingwinekZ/zzz_packet_capture_0delay/releases)
 - Extract the archive and keep the `lib/` folder next to the binaries: it contains libpcap, so there is nothing to install and no dependency on the distribution's libpcap version
 - Live capture needs raw-socket access. Run the binaries as root, or grant the capability once:
-  `sudo setcap cap_net_raw,cap_net_admin=eip ./zzzcap` and `sudo setcap cap_net_raw,cap_net_admin=eip ./zzzgui`
-- Start `./zzzgui`, or use the console: `./zzzcap capture --seconds 180`
-- The rest is the same as on Windows: start the game and log in, then use live export, or run `zzzcap live` for the console equivalent (`zzzcap live --out zod.json` also keeps a ZOD JSON file up to date next to the live feed). A game running under Wine/Proton is captured through the host network stack like any other process.
+  `sudo setcap cap_net_raw,cap_net_admin=eip ./zzzcli` and `sudo setcap cap_net_raw,cap_net_admin=eip ./zzzgui`
+- Start `./zzzgui`, or use the console: `./zzzcli capture --seconds 180`
+- The rest is the same as on Windows: start the game and log in, then use live export, or run `zzzcli live` for the console equivalent (`zzzcli live --out zod.json` also keeps a ZOD JSON file up to date next to the live feed). A game running under Wine/Proton is captured through the host network stack like any other process.
 - Capture listens on every interface by default. If your traffic goes through a VPN or a specific adapter, set `ZZZ_CAPTURE_DEVICE=eth0` (or the matching name from `ip link`) before starting.
 - The archive is built on Ubuntu 22.04, so it needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, current Fedora/Arch). On an older distribution, build it from source instead (see Building).
 
 # Updating
 
-The data files are not part of the download: on every start the app compares
-`assets/manifest.json` with the published copy and refreshes `datamine.json`,
-`nap.json` and the name cache by itself, so a game-version update needs no new
-build — restart the app to pick it up.
+`datamine.json`, `nap.json` and the name cache are compiled into the executable,
+so there is no data folder and nothing to download: a game update (new field
+numbers or new names) always arrives as a new build.
 
 The app itself updates in place too. When a newer release is published the
 window offers `Update to X`, downloads it and verifies every file against the
 SHA-256 in that release's `latest.json`; `Restart to update` then swaps the
 executables next to the running one and starts the new build. Nothing is
-installed while a capture is running. The console equivalent is:
+installed while a capture is running, and an install that is only `zzzgui.exe`
+stays that way — a `zzzcli.exe` is only replaced where one is already there.
+The console equivalent is:
 
 ```bash
-./zzzcap self-update          # install the newest release
-./zzzcap self-update --check  # only report whether there is one
+./zzzcli self-update          # install the newest release
+./zzzcli self-update --check  # only report whether there is one
 ```
 
 # Disclaimer
@@ -62,9 +63,9 @@ cd rust
 cargo build --release -p zzz-cli -p zzz-gui
 ```
 
-This produces `zzzgui` (the window) and `zzzcap` (the console tool: `capture` / `replay` / `probe` / `export` / `live` / `update`) in `rust/target/release/`. On Windows, `WinDivert.dll` / `WinDivert64.sys` are copied next to them from `rust/.windivert/` (see `rust/README.md`); live capture needs them plus an elevated console. Developer docs live in `rust/README.md`.
+This produces `zzzgui` (the window) and `zzzcli` (the console tool: `capture` / `replay` / `probe` / `export` / `live` / `self-update`) in `rust/target/release/`. On Windows the WinDivert DLL and driver are compiled in from `rust/.windivert/` (see `rust/README.md`) and written next to the binary on the first capture, so nothing has to be copied by hand; live capture needs an elevated console. Developer docs live in `rust/README.md`.
 
-The field numbers live in `assets/datamine.json`, so a game update is a data change; `zzzcap probe` is the tool that re-derives them from a capture.
+The field numbers live in `assets/datamine.json` and are compiled into the binary, so a game update is a data change plus a rebuild; `zzzcli probe` is the tool that re-derives them from a capture.
 
 # Credits
 Massive thanks to the Reversed Rooms Discord for helping [AleXu224](https://github.com/AleXu224) with the reverse engineering. 

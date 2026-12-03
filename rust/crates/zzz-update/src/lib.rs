@@ -7,7 +7,7 @@
 //!
 //! # The contract with the release workflow
 //!
-//! Every release carries `latest.json`, a list of published binaries and their
+//! Every release carries `latest.json`, a list of published files and their
 //! SHA-256 digests, at a URL that always points at the newest release:
 //!
 //! ```text
@@ -15,14 +15,22 @@
 //! {
 //!   "app_version": "3.5.0",
 //!   "published_at": "2026-12-05T12:00:00Z",
-//!   "windows": { "zzzgui.exe": "<sha256>", "zzzcap.exe": "<sha256>" },
-//!   "linux":   { "zzzgui": "<sha256>", "zzzcap": "<sha256>" }
+//!   "windows": { "zzzgui.exe": "<sha256>", "zzzcli.exe": "<sha256>" },
+//!   "linux":   { "zzzgui": "<sha256>", "zzzcli": "<sha256>" }
 //! }
 //! ```
 //!
-//! The binaries themselves sit next to it as release assets, downloaded from
+//! The files themselves sit next to it as release assets, downloaded from
 //! `.../releases/latest/download/<name>`. No API call, no token, no rate limit —
 //! which is why `releases/latest/download/` is used instead of the GitHub API.
+//!
+//! # One file is the download
+//!
+//! The Windows release is `zzzgui.exe` alone: the data files are compiled in
+//! (`zzz-gamedata`) and the WinDivert driver is embedded in the executable
+//! (`zzz-capture`), so a manifest entry is only ever an executable the updater
+//! swaps in — and an update never plants a `zzzcli.exe` in an install that has
+//! none.
 //!
 //! # Staging, then applying
 //!
@@ -32,7 +40,7 @@
 //! renames anything, and it works while the app is running: a running image may
 //! not be *overwritten*, but it may be renamed, so the old build becomes
 //! `<name>.old` and the new one takes its name. A file that cannot be replaced
-//! (a `zzzcap` still in use) is left staged.
+//! (a `zzzcli` still in use) is left staged.
 //!
 //! [`cleanup`] runs at startup and is the other half of that promise: it applies
 //! what was left staged, removes the previous image, and — if an install died
@@ -74,7 +82,7 @@ pub const LATEST_URL: &str = concat!(
 
 /// The two binaries a release ships.
 pub const GUI_BASE: &str = "zzzgui";
-pub const CLI_BASE: &str = "zzzcap";
+pub const CLI_BASE: &str = "zzzcli";
 
 /// The file name a binary has on this platform, as the release names it.
 pub fn binary_name(base: &str) -> String {
@@ -171,17 +179,29 @@ pub struct Update {
 /// older" (a re-run never offers a downgrade) and "no manifest is published
 /// yet" — a release that predates this feature has no `latest.json`, which is
 /// not a failure worth interrupting the user with.
-pub fn check(downloader: &dyn Downloader) -> Result<Option<Update>, Error> {
+///
+/// `install_dir` is where the update would be installed, and only decides
+/// whether the console tool is part of this install: the Windows download is
+/// `zzzgui.exe` alone, so an update must not add a `zzzcli.exe` the user never
+/// had. `None` means "this install has both", which is the case for `zzzcli`
+/// updating itself.
+pub fn check(
+    downloader: &dyn Downloader,
+    install_dir: Option<&Path>,
+) -> Result<Option<Update>, Error> {
     let body = match downloader.get(LATEST_URL) {
         Ok(body) => body,
         Err(FetchError::Missing) => return Ok(None),
         Err(error) => return Err(Error::Fetch(error.to_string())),
     };
     let manifest = LatestManifest::from_json(&body)?;
-    check_manifest(&manifest)
+    check_manifest(&manifest, install_dir)
 }
 
-fn check_manifest(manifest: &LatestManifest) -> Result<Option<Update>, Error> {
+fn check_manifest(
+    manifest: &LatestManifest,
+    install_dir: Option<&Path>,
+) -> Result<Option<Update>, Error> {
     let latest = Version::parse(&manifest.app_version).ok_or_else(|| {
         Error::Json(format!(
             "latest.json has no usable app_version ({:?})",
@@ -201,6 +221,12 @@ fn check_manifest(manifest: &LatestManifest) -> Result<Option<Update>, Error> {
     let mut files = Vec::new();
     for base in [GUI_BASE, CLI_BASE] {
         let name = binary_name(base);
+        // The console tool is optional: an install that is `zzzgui.exe` only
+        // does not get one added, while an install that has it keeps it
+        // current.
+        if base == CLI_BASE && install_dir.is_some_and(|dir| !dir.join(name.as_str()).exists()) {
+            continue;
+        }
         let sha256 = published.get(&name).ok_or_else(|| {
             Error::Json(format!(
                 "latest.json has no digest for {name} on {}",
@@ -326,7 +352,7 @@ fn verify(name: &str, bytes: &[u8], expected: &str) -> Result<(), Error> {
 pub struct ApplyReport {
     pub replaced: Vec<String>,
     /// Files that are still staged, with why: normally another process holds
-    /// them (`zzzcap` running while the GUI updates) and the next start
+    /// them (`zzzcli` running while the GUI updates) and the next start
     /// finishes the job.
     pub deferred: Vec<(String, String)>,
 }
@@ -506,7 +532,7 @@ mod tests {
             .with(LATEST_URL, manifest(version, gui, cli))
             .with(download_url(&binary_name(GUI_BASE)), gui.to_vec())
             .with(download_url(&binary_name(CLI_BASE)), cli.to_vec());
-        let update = check(&downloader).unwrap().expect("newer release");
+        let update = check(&downloader, None).unwrap().expect("newer release");
         (update, downloader)
     }
 
@@ -538,7 +564,7 @@ mod tests {
         for version in ["0.0.1", "0.0.0"] {
             let downloader =
                 StaticDownloader::new().with(LATEST_URL, manifest(version, &gui, &cli));
-            assert_eq!(check(&downloader).unwrap(), None, "version {version}");
+            assert_eq!(check(&downloader, None).unwrap(), None, "version {version}");
         }
     }
 
@@ -546,16 +572,22 @@ mod tests {
     fn reports_no_manifest_as_nothing_to_do() {
         // The state of every release published before the updater existed.
         let downloader = StaticDownloader::new().missing(LATEST_URL);
-        assert_eq!(check(&downloader).unwrap(), None);
+        assert_eq!(check(&downloader, None).unwrap(), None);
     }
 
     #[test]
     fn reports_an_unusable_manifest() {
         let downloader = StaticDownloader::new().with(LATEST_URL, "{}");
-        assert!(matches!(check(&downloader).unwrap_err(), Error::Json(_)));
+        assert!(matches!(
+            check(&downloader, None).unwrap_err(),
+            Error::Json(_)
+        ));
 
         let downloader = StaticDownloader::new().with(LATEST_URL, "not json");
-        assert!(matches!(check(&downloader).unwrap_err(), Error::Json(_)));
+        assert!(matches!(
+            check(&downloader, None).unwrap_err(),
+            Error::Json(_)
+        ));
 
         // A manifest that describes only the other platform is a refusal, not a
         // half-updated install.
@@ -563,7 +595,40 @@ mod tests {
             LATEST_URL,
             r#"{"app_version":"99.0.0","windows":{},"linux":{}}"#,
         );
-        assert!(matches!(check(&downloader).unwrap_err(), Error::Json(_)));
+        assert!(matches!(
+            check(&downloader, None).unwrap_err(),
+            Error::Json(_)
+        ));
+    }
+
+    #[test]
+    fn an_update_does_not_add_the_console_tool_to_a_single_exe_install() {
+        let dir = scratch_dir("gui-only");
+        let gui = fake_exe(1);
+        let cli = fake_exe(2);
+        let downloader = StaticDownloader::new().with(LATEST_URL, manifest("99.0.0", &gui, &cli));
+
+        // The install is `zzzgui.exe` alone: only it is replaced.
+        fs::write(dir.join(binary_name(GUI_BASE)), fake_exe(0)).unwrap();
+        let update = check(&downloader, Some(&dir))
+            .unwrap()
+            .expect("newer release");
+        assert_eq!(
+            update
+                .files
+                .iter()
+                .map(|file| file.name.as_str())
+                .collect::<Vec<_>>(),
+            vec![binary_name(GUI_BASE).as_str()]
+        );
+
+        // A `zzzcli.exe` that is there keeps being kept up to date.
+        fs::write(dir.join(binary_name(CLI_BASE)), fake_exe(0)).unwrap();
+        let update = check(&downloader, Some(&dir))
+            .unwrap()
+            .expect("newer release");
+        assert_eq!(update.files.len(), 2);
+        fs::remove_dir_all(&dir).ok();
     }
 
     #[test]
@@ -669,7 +734,7 @@ mod tests {
         let staged = staging_path(&gui_target);
         fs::write(&staged, fake_exe(7)).unwrap();
 
-        // `zzzcap` is the running image, so the GUI's staged copy is applied.
+        // `zzzcli` is the running image, so the GUI's staged copy is applied.
         cleanup_with(&dir, Some(&dir.join(binary_name(CLI_BASE))));
         assert_eq!(fs::read(&gui_target).unwrap(), fake_exe(7));
         assert!(!staged.exists());
