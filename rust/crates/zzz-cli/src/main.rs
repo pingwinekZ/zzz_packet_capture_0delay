@@ -29,7 +29,11 @@ const BUFFER_SIZE: usize = 0xFFFF;
 const CHECKPOINT: Duration = Duration::from_secs(2);
 
 #[derive(Parser)]
-#[command(name = "zzzcap", about = "Zenless Zone Zero packet capture", version)]
+#[command(
+    name = "zzzcap",
+    about = "Zenless Zone Zero packet capture",
+    version = zzz_update::VERSION
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -177,6 +181,17 @@ enum Command {
         #[arg(long, default_value_t = 0)]
         seconds: u64,
     },
+    /// Replace this build with the newest published release, without unpacking
+    /// an archive by hand.
+    ///
+    /// The GUI offers the same thing as a button; this is the console path for
+    /// Linux or a headless machine. The running executable is replaced, so the
+    /// new build runs from the next start.
+    SelfUpdate {
+        /// Only report whether a newer release exists; download nothing.
+        #[arg(long)]
+        check: bool,
+    },
     /// Refresh the data files from their published copies: `manifest.json`,
     /// `datamine.json`, `nap.json` and the nanoka name cache.
     Update {
@@ -302,8 +317,73 @@ fn main() -> ExitCode {
             settings: ExportSettings::from(&selection),
             seconds,
         })),
+        Command::SelfUpdate { check } => report(self_update(check)),
         Command::Update { assets } => report(update(&assets)),
     }
+}
+
+/// `zzzcap self-update`: replace this build with the newest release.
+///
+/// The same crate the GUI uses, so the verification and the Windows rename
+/// dance are shared; the difference is that nothing is restarted here. The
+/// running `zzzcap` is renamed out of the way and the new one takes its place.
+fn self_update(check_only: bool) -> Result<(), String> {
+    println!(
+        "installed:  {} ({})",
+        zzz_update::VERSION,
+        if zzz_update::IS_DEV_BUILD {
+            "development build"
+        } else {
+            "release build"
+        }
+    );
+
+    let downloader = zzz_update::HttpDownloader::new();
+    let update = match zzz_update::check(&downloader) {
+        Ok(update) => match update {
+            Some(update) => update,
+            None => {
+                println!("latest:     no newer release is published");
+                return Ok(());
+            }
+        },
+        Err(error) => {
+            return Err(format!(
+                "could not read {}\n       {error}\n       nothing was changed",
+                zzz_update::LATEST_URL
+            ))
+        }
+    };
+    println!("latest:     {}", update.version);
+    if check_only {
+        println!();
+        println!("Run `zzzcap self-update` to install it.");
+        return Ok(());
+    }
+
+    let install_dir = zzz_update::current_exe_dir()
+        .ok_or_else(|| "cannot find the directory this executable runs from".to_string())?;
+    println!("downloading into {}", install_dir.display());
+    let staged = zzz_update::stage(&downloader, &update, &install_dir).map_err(|error| {
+        format!("{error}\n       the download was refused; nothing was replaced")
+    })?;
+    for file in &staged.files {
+        println!("  {:<14} verified", file.name);
+    }
+
+    let report = zzz_update::apply(&staged);
+    for name in &report.replaced {
+        println!("  {name:<14} replaced");
+    }
+    for (name, reason) in &report.deferred {
+        println!("  {name:<14} still staged ({reason}); the next start will finish it");
+    }
+    println!();
+    println!(
+        "Done. Start `{}` again to run the new build.",
+        zzz_update::binary_name(zzz_update::CLI_BASE)
+    );
+    Ok(())
 }
 
 /// `zzzcap update`: pull the data files the parser depends on.

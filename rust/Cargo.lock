@@ -3360,6 +3360,7 @@ dependencies = [
  "zzz-gamedata",
  "zzz-live",
  "zzz-scan",
+ "zzz-update",
  "zzz-wire",
 ]
 
@@ -3403,6 +3404,7 @@ dependencies = [
  "zzz-live",
  "zzz-scan",
  "zzz-session",
+ "zzz-update",
 ]
 
 [[package]]
@@ -3431,6 +3433,15 @@ dependencies = [
  "zzz-gamedata",
  "zzz-live",
  "zzz-scan",
+]
+
+[[package]]
+name = "zzz-update"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

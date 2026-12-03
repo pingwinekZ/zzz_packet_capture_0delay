@@ -19,6 +19,7 @@ zzz-export = { path = "../zzz-export" }
 zzz-gamedata = { path = "../zzz-gamedata" }
 zzz-live = { path = "../zzz-live" }
 zzz-scan = { path = "../zzz-scan" }
+zzz-update = { path = "../zzz-update" }
 zzz-wire = { path = "../zzz-wire" }
 
 [dev-dependencies]

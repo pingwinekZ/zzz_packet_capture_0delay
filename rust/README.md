@@ -18,6 +18,7 @@ original code rather than by re-deriving what it ought to print.
 | `zzz-live` | `src/websocket/websocketServer.hpp` | The WebSocket server the optimizer pulls the inventory from. No asio, no OpenSSL: `std::net` plus threads, and a hand-rolled SHA-1. |
 | `zzz-session` | `src/ui/home.cpp` (the pipeline part) | The GUI's live decode-and-serve pipeline — region detection, scanning, snapshots, the change log. `zzzcap live` has its own; both build their payload with `Izod::for_live`. |
 | `zzz-gui` | `src/ui/*` | The window: capture controls, the sync toggles, live export, and a **console** that logs every item-level change (equips, dismantles, new pulls) with real names. |
+| `zzz-update` | — | The app's own updater: reads the release manifest, verifies each download, swaps the executables in place. |
 | `zzz-cli` | `main.cpp`, `tools/*` | `zzzcap capture` / `replay` / `probe` / `export` / `live` / `update`. |
 
 Planned but not written yet: the `query_dispatch` region lookup
@@ -323,6 +324,52 @@ display names, so `update` refreshes names even when it keeps the data files.
 That cache is gitignored; delete the line in `.gitignore` if you would rather
 commit names than fetch them.
 
+## Self-update
+
+`zzzcap update` refreshes the *data* files; `zzz-update` replaces the *build*.
+`zzzcap self-update [--check]` is the console path and the GUI grows an
+`Update to …` / `Restart to update to …` pair in its header, checked in the
+background on startup.
+
+The release workflow publishes, on every tagged release, one manifest and the
+binaries it describes:
+
+```json
+{
+  "app_version": "3.5.0",
+  "published_at": "2026-12-05T12:00:00Z",
+  "windows": { "zzzgui.exe": "<sha256>", "zzzcap.exe": "<sha256>" },
+  "linux":   { "zzzgui": "<sha256>", "zzzcap": "<sha256>" }
+}
+```
+
+It is read from
+`https://github.com/pingwinekZ/zzz_packet_capture_0delay/releases/latest/download/latest.json`
+and the executables from the same `releases/latest/download/` prefix, so there is
+no API call, no token and no rate limit. Two consequences worth knowing when
+touching the workflow: **a release must be tagged `vX.Y.Z`** (the tag is the
+`app_version` the updater compares against), and the raw executables must stay
+in the release assets — the archives alone are not enough.
+
+The build figures out its own version in `zzz-update/build.rs` with
+`git describe --tags --exact-match`. A working copy between tags is a
+*development build*: it reports a describe string and the GUI does not check for
+updates by itself, because a working tree is not what a release describes.
+
+Installation is two steps on purpose. `stage` downloads and verifies *every*
+file before it writes any of them, so a failed download or a wrong SHA-256 leaves
+nothing behind and the next start has no half-staged release to finish. `apply`
+is the only step that renames files, and it works while the app runs: on Windows
+`fs::rename` replaces an existing file, so the atomic path covers every binary
+that is not running, and only the running image needs the two-step dance (rename
+it to `<name>.old`, then move the new one in). An install interrupted between
+those two calls is what `cleanup` recovers from: if the target is missing but
+`<name>.old` is there, the old build is put back *before* anything is deleted.
+`cleanup` also finishes anything that was still held open (a `zzzcap` running
+while the GUI updated, for instance). The GUI installs, starts the new build and
+only then closes its window, so a refusal or a build that will not launch is
+reported in a window that is still open.
+
 ## Reference vectors
 
 These are the assertions that make the port trustworthy without needing the game:
@@ -501,8 +548,8 @@ than the read timeout is dropped, where the reference would wait forever.
 cargo run -p zzz-gui --release
 ```
 
-Same layout as the reference — region picker, start/stop, the live-export
-toggle, the five sync filters (discs, agents, w-engines, disc equip status,
+Same layout as the reference — start/stop, the live-export toggle, the five
+sync filters (discs, agents, w-engines, disc equip status,
 w-engine equip status) — plus a right-hand **console** panel that the
 reference never had: every disc added, w-engine equipped or unequipped (by
 agent name), and removal is logged with real names as the capture sees it. The

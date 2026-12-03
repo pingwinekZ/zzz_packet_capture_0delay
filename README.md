@@ -28,6 +28,24 @@ Features of the fork are:
 - Capture listens on every interface by default. If your traffic goes through a VPN or a specific adapter, set `ZZZ_CAPTURE_DEVICE=eth0` (or the matching name from `ip link`) before starting.
 - The archive is built on Ubuntu 22.04, so it needs glibc 2.35 or newer (Ubuntu 22.04+, Debian 12+, current Fedora/Arch). On an older distribution, build it from source instead (see Building).
 
+# Updating
+
+The data files are not part of the download: on every start the app compares
+`assets/manifest.json` with the published copy and refreshes `datamine.json`,
+`nap.json` and the name cache by itself, so a game-version update needs no new
+build — restart the app to pick it up.
+
+The app itself updates in place too. When a newer release is published the
+window offers `Update to X`, downloads it and verifies every file against the
+SHA-256 in that release's `latest.json`; `Restart to update` then swaps the
+executables next to the running one and starts the new build. Nothing is
+installed while a capture is running. The console equivalent is:
+
+```bash
+./zzzcap self-update          # install the newest release
+./zzzcap self-update --check  # only report whether there is one
+```
+
 # Disclaimer
 If you have experience and want to help your best bet is to help with updating [GracefulDumper](https://github.com/AleXu224/GracefulDumper) to the latest version of the game, since that is the main blocker.
 If you are eager to help but have no experience then please don't hesitate to reach out [AleXu224](https://github.com/AleXu224) and ask for how things are done.

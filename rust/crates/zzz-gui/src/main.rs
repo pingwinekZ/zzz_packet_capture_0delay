@@ -8,8 +8,10 @@
 //! The capture app's window — the port of `src/ui`, rethought around what the
 //! tool actually does now.
 //!
-//! The reference GUI has three tabs (agents, engines, discs) and two controls
-//! (region, capture) plus the live-export switch. This keeps all of that and
+//! The reference GUI has three tabs (agents, engines, discs), a region picker,
+//! the capture controls and the live-export switch. This keeps the inventory and
+//! the controls (the region is always detected from the login, so there is no
+//! picker) and
 //! adds what the rewrite makes possible: a **console** that logs every
 //! item-level change as it is captured — who equipped which w-engine, which disc
 //! was dismantled, what a pull added — because the extraction now produces those
@@ -37,6 +39,7 @@ use zzz_gamedata::{GameData, HttpFetcher}; // HttpFetcher: background auto-updat
 use zzz_live::Server;
 use zzz_scan::Inventory;
 use zzz_session::{Callbacks, ChangeLog, LogEntry, Session, Status};
+use zzz_update::{Staged, Update}; // the app's own updater: new builds, not new data
 
 /// Where the data files live, relative to where the app is started — the same
 /// default the CLI uses.
@@ -73,6 +76,12 @@ const LIVE_PORT: u16 = zzz_live::DEFAULT_PORT;
 const CONSOLE_LINES: usize = 400;
 
 fn main() -> eframe::Result {
+    // Finish last time's update before anything reads the executables: remove
+    // the renamed previous images and apply whatever was left staged.
+    if let Some(dir) = zzz_update::current_exe_dir() {
+        zzz_update::cleanup(&dir);
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([980.0, 640.0])
@@ -127,7 +136,15 @@ struct App {
     /// "could not check for updates: offline, using local copy").
     update_note: Option<String>,
 
-    region: Option<String>,
+    /// The newer build the check found, if any.
+    app_update: Option<Update>,
+    /// Set while the build's own check or download runs.
+    app_update_rx: Option<Receiver<AppUpdateOutcome>>,
+    /// What the last check or download said, shown next to the data note.
+    app_note: Option<String>,
+    /// Downloaded and verified, waiting for the user to restart into it.
+    staged: Option<Staged>,
+
     capturing: bool,
     live_export: bool,
 
@@ -172,6 +189,7 @@ impl App {
                 app.begin_auto_update(true);
             }
         }
+        app.begin_app_check();
         app
     }
 
@@ -184,8 +202,9 @@ impl App {
         if self.updating {
             return;
         }
-        // "Reload data" clears `self.data`; keep that as a manual trigger even
-        // when the files load fine locally.
+        // A blocking run happens when the local files would not load, or when
+        // the retry button asked for a fresh download: there is nothing to show
+        // until it finishes.
         if blocking {
             self.data = None;
         }
@@ -230,7 +249,143 @@ impl App {
             if let Some(data) = outcome.data {
                 self.data = Some(data.map(Arc::new));
             }
-            self.update_note = outcome.note;
+            // The data files get one line in the console rather than a label
+            // that would sit in the header until the next launch.
+            if let Some(note) = outcome.note {
+                self.log_lines.push(note);
+            }
+            self.update_note = None;
+        }
+    }
+
+    /// Asks GitHub for a newer build of the app itself, once at launch. A
+    /// development build (a checkout between tags) is not compared against a
+    /// release it is not.
+    fn begin_app_check(&mut self) {
+        if self.app_update_rx.is_some() {
+            return;
+        }
+        if zzz_update::IS_DEV_BUILD {
+            return;
+        }
+        let (tx, rx) = channel::<AppUpdateOutcome>();
+        self.app_update_rx = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("zzz-app-update".to_string())
+            .spawn(move || {
+                let downloader = zzz_update::HttpDownloader::new();
+                let checked = zzz_update::check(&downloader).map_err(|error| error.to_string());
+                let _ = tx.send(AppUpdateOutcome::Checked(checked));
+            });
+    }
+
+    /// Downloads and verifies the newer build next to this one. Nothing in use
+    /// is replaced here; the restart button does that.
+    fn begin_app_download(&mut self) {
+        let Some(update) = self.app_update.clone() else {
+            return;
+        };
+        if self.app_update_rx.is_some() || self.staged.is_some() {
+            return;
+        }
+        let Some(dir) = zzz_update::current_exe_dir() else {
+            self.app_note = Some("cannot find the folder this app runs from".to_string());
+            return;
+        };
+        self.app_note = Some(format!("Downloading {}…", update.version));
+        let (tx, rx) = channel::<AppUpdateOutcome>();
+        self.app_update_rx = Some(rx);
+        let _ = std::thread::Builder::new()
+            .name("zzz-app-download".to_string())
+            .spawn(move || {
+                let downloader = zzz_update::HttpDownloader::new();
+                let staged = zzz_update::stage(&downloader, &update, &dir)
+                    .map_err(|error| error.to_string());
+                let _ = tx.send(AppUpdateOutcome::Staged(staged));
+            });
+    }
+
+    /// Picks up the finished build check or download.
+    fn poll_app_update(&mut self) {
+        let done = match &self.app_update_rx {
+            Some(rx) => match rx.try_recv() {
+                Ok(outcome) => Some(outcome),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(
+                    AppUpdateOutcome::Checked(Err("the update thread stopped unexpectedly".into())),
+                ),
+            },
+            None => None,
+        };
+        let Some(outcome) = done else {
+            return;
+        };
+        self.app_update_rx = None;
+        match outcome {
+            AppUpdateOutcome::Checked(Ok(None)) => {
+                // Being up to date is the normal state: the version in the
+                // status bar already says what is running, so say nothing.
+                self.app_update = None;
+                self.app_note = None;
+            }
+            AppUpdateOutcome::Checked(Ok(Some(update))) => {
+                // The row grows an `Update to X` button; no separate note.
+                self.app_note = None;
+                self.app_update = Some(update);
+            }
+            AppUpdateOutcome::Checked(Err(error)) => {
+                self.app_note = Some(format!("update check failed: {error}"));
+            }
+            AppUpdateOutcome::Staged(Ok(staged)) => {
+                // The restart button carries the message.
+                self.app_note = None;
+                self.staged = Some(staged);
+            }
+            AppUpdateOutcome::Staged(Err(error)) => {
+                self.app_note = Some(format!("update download failed: {error}"));
+            }
+        }
+    }
+
+    /// Installs the verified build, starts it and closes this window.
+    ///
+    /// Install and start both happen *before* the close, so a refused file or a
+    /// build that will not launch leaves a window with an explanation instead of
+    /// a window that vanished.
+    fn install_and_restart(&mut self, ctx: &egui::Context) {
+        let Some(staged) = self.staged.take() else {
+            return;
+        };
+        let gui = zzz_update::binary_name(zzz_update::GUI_BASE);
+        let report = zzz_update::apply(&staged);
+        if !report.replaced_contains(&gui) {
+            let reason = report
+                .deferred
+                .iter()
+                .find(|(name, _)| name == &gui)
+                .map(|(_, reason)| reason.clone())
+                .unwrap_or_else(|| "the new build could not be moved into place".to_string());
+            self.app_note = Some(format!(
+                "update not installed ({reason}); this build is unchanged"
+            ));
+            self.staged = Some(staged);
+            return;
+        }
+
+        match zzz_update::restart(&staged) {
+            Ok(()) => {
+                self.app_update = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(error) => {
+                // The new build is on disk but nothing started it. This window
+                // keeps running (a running image survives the rename), so say
+                // what to do rather than closing into nothing.
+                self.app_note = Some(format!(
+                    "update installed, but {gui} did not start ({error}); close this window and run it again"
+                ));
+                self.app_update = None;
+            }
         }
     }
 
@@ -278,7 +433,7 @@ impl App {
                 ));
             }
             Err(error) => self.log_lines.push(format!(
-                "copy failed: {error} — press “Check for updates” for fresh names"
+                "copy failed: {error} — restart the app for fresh names"
             )),
         }
     }
@@ -342,8 +497,7 @@ impl App {
             }
         };
 
-        let candidates =
-            zzz_session::candidate_seeds(&data, self.region.as_deref(), None).unwrap_or_default();
+        let candidates = zzz_session::candidate_seeds(&data, None, None).unwrap_or_default();
 
         // Shared with the checkboxes: the worker re-reads it every packet so
         // mid-capture toggles apply without a restart.
@@ -457,6 +611,14 @@ struct UpdateOutcome {
     /// already in `App::data`); `Some` when the files were (re)loaded.
     data: Option<Result<GameData, String>>,
     note: Option<String>,
+}
+
+/// What the app-update thread hands back.
+enum AppUpdateOutcome {
+    /// The release check; `Some` means a newer build is published.
+    Checked(Result<Option<Update>, String>),
+    /// The download and verification of that build.
+    Staged(Result<Staged, String>),
 }
 
 /// Loads the data files, downloading/refreshing them when needed. Runs off the
@@ -717,6 +879,7 @@ impl eframe::App for App {
     /// channels are drained.
     fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_update();
+        self.poll_app_update();
         self.drain();
     }
 
@@ -726,6 +889,7 @@ impl eframe::App for App {
         egui::Panel::top("header").show(ui, |ui| {
             ui.add_space(4.0);
             self.controls(ui);
+            self.update_row(ui);
             ui.add_space(4.0);
         });
 
@@ -746,6 +910,7 @@ impl eframe::App for App {
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.weak(format!("v{}", zzz_update::VERSION));
                     ui.monospace(format!(
                         "{} packets · {} snapshots · {} discs · {} w-engines · {} agents",
                         self.status.packets,
@@ -780,7 +945,7 @@ impl eframe::App for App {
 
         // Stream the console while capturing, and keep polling while the
         // background data update runs.
-        if self.capturing || self.updating {
+        if self.capturing || self.updating || self.app_update_rx.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(120));
         }
     }
@@ -795,32 +960,8 @@ impl App {
     fn controls(&mut self, ui: &mut egui::Ui) {
         let data_ready = self.data().is_some();
 
-        // Region picker, pre-populated from datamine.json. Auto-detect is the
-        // default and almost always right. Locked while capturing: the region
-        // candidates are fixed when the session starts, so a mid-capture
-        // change would silently do nothing.
-        let regions: Vec<String> = self
-            .data()
-            .map(|data| {
-                let mut names: Vec<String> = data.datamine.xor_seeds.keys().cloned().collect();
-                names.sort();
-                names
-            })
-            .unwrap_or_default();
-        ui.add_enabled_ui(!self.capturing, |ui| {
-            egui::ComboBox::from_id_salt("region")
-                .selected_text(self.region.clone().unwrap_or_else(|| "Auto-detect".into()))
-                .width(130.0)
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.region, None, "Auto-detect");
-                    for name in &regions {
-                        ui.selectable_value(&mut self.region, Some(name.clone()), name.clone());
-                    }
-                });
-        });
-
-        ui.separator();
-
+        // No region picker: the login handshake names the region, and a wrong
+        // guess by hand was always the harder way to get it right.
         let start_stop = egui::Button::new(if self.capturing {
             "Capturing… (click to stop)"
         } else {
@@ -904,30 +1045,69 @@ impl App {
         if let Some(live) = &self.live_settings {
             *live.lock().unwrap() = self.settings;
         }
+    }
 
-        ui.separator();
-        if ui.button("Reload data").clicked() {
-            // Drop the cached copy and re-resolve: local reload first, then a
-            // background freshness check (or a full download when missing).
-            self.data = None;
-            self.update_note = None;
-            match GameData::load(&self.assets) {
-                Ok(data) => {
-                    self.data = Some(Ok(Arc::new(data)));
-                    self.begin_auto_update(false);
-                }
-                Err(_) => {
-                    self.begin_auto_update(true);
+    /// The second header line: what the background checks are doing, and the one
+    /// action they can lead to. It takes no room when there is nothing to say,
+    /// so an up-to-date install shows only the controls above it.
+    fn update_row(&mut self, ui: &mut egui::Ui) {
+        // A first-run data download owns the centre panel; no second spinner
+        // here competing with it.
+        if self.updating && self.data.is_none() {
+            return;
+        }
+        let busy = self.updating || self.app_update_rx.is_some();
+        if !busy && self.app_update.is_none() && self.staged.is_none() && self.app_note.is_none() {
+            return;
+        }
+
+        let mut download = false;
+        let mut restart = false;
+        ui.horizontal(|ui| {
+            if busy {
+                ui.spinner();
+                let label = if self.updating && self.app_update_rx.is_some() {
+                    "checking the data files and for a newer build…".to_string()
+                } else if self.updating {
+                    "checking the data files…".to_string()
+                } else {
+                    self.app_note
+                        .clone()
+                        .unwrap_or_else(|| "checking for a newer build…".to_string())
+                };
+                ui.weak(label);
+            } else if let Some(note) = &self.app_note {
+                ui.weak(note.clone());
+            }
+
+            if let Some(update) = &self.app_update {
+                if self.staged.is_none()
+                    && ui.button(format!("Update to {}", update.version)).clicked()
+                {
+                    download = true;
                 }
             }
+            if let Some(staged) = &self.staged {
+                if ui
+                    .add_enabled(
+                        !self.capturing,
+                        egui::Button::new(format!("Restart to update to {}", staged.version)),
+                    )
+                    .clicked()
+                {
+                    restart = true;
+                }
+                if self.capturing {
+                    ui.weak("stop the capture first");
+                }
+            }
+        });
+
+        if download {
+            self.begin_app_download();
         }
-        if ui.button("Check for updates").clicked() {
-            self.begin_auto_update(false);
-        }
-        if self.updating {
-            ui.spinner();
-        } else if let Some(note) = self.update_note.clone() {
-            ui.label(note);
+        if restart {
+            self.install_and_restart(ui.ctx());
         }
     }
 
@@ -963,7 +1143,7 @@ impl App {
             ui.heading("Not capturing");
             ui.label(
                 "Press “Start capture”, then log into the game. The region is \
-                      detected from the login automatically unless you pick one.",
+                      detected from the login automatically.",
             );
             if self.updating {
                 ui.horizontal(|ui| {

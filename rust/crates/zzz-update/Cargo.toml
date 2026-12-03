@@ -1,0 +1,15 @@
+[package]
+name = "zzz-update"
+description = "Checks GitHub releases for a newer build of this app, verifies it and swaps it in place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The release manifest and the binaries are only reachable over HTTPS; `ureq`
+# is already the workspace's one TLS stack (see `zzz-gamedata/src/fetch.rs`).
+ureq.workspace = true

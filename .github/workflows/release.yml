@@ -82,11 +82,26 @@ jobs:
           if (Test-Path assets/nanokaData.json) { Copy-Item assets/nanokaData.json dist/assets/ }
           Compress-Archive -Path dist/* -DestinationPath dist/zzz-packet-capture-0delay-win64.zip
 
+      # The updater needs the executables themselves, not the archive: it
+      # downloads one file and renames it over the old one in place.
+      - name: Write the update manifest fragment
+        run: |
+          $files = [ordered]@{}
+          foreach ($name in @('zzzgui.exe', 'zzzcap.exe')) {
+            $files[$name] = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLower()
+          }
+          $files | ConvertTo-Json | Set-Content -Encoding utf8 dist/windows.json
+          Get-Content dist/windows.json
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: zzz-packet-capture-0delay-win64
-          path: dist/zzz-packet-capture-0delay-win64.zip
+          path: |
+            dist/zzz-packet-capture-0delay-win64.zip
+            dist/zzzgui.exe
+            dist/zzzcap.exe
+            dist/windows.json
 
   build-linux:
     runs-on: ubuntu-22.04
@@ -145,11 +160,24 @@ jobs:
           mkdir -p dist
           tar -C dist-linux -czf dist/zzz-packet-capture-linux-x86_64.tar.gz .
 
+      # Raw binaries for the updater, next to the archive for new installs.
+      - name: Write the update manifest fragment
+        run: |
+          cp dist-linux/zzzgui dist-linux/zzzcap dist/
+          printf '{\n  "zzzgui": "%s",\n  "zzzcap": "%s"\n}\n' \
+            "$(sha256sum dist/zzzgui | cut -d' ' -f1)" \
+            "$(sha256sum dist/zzzcap | cut -d' ' -f1)" > dist/linux.json
+          cat dist/linux.json
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: zzz-packet-capture-linux-x86_64
-          path: dist/zzz-packet-capture-linux-x86_64.tar.gz
+          path: |
+            dist/zzz-packet-capture-linux-x86_64.tar.gz
+            dist/zzzgui
+            dist/zzzcap
+            dist/linux.json
 
   publish:
     needs: [build-windows, build-linux]
@@ -163,10 +191,29 @@ jobs:
           path: dist
           merge-multiple: true
 
+      # One manifest for both platforms, at the stable
+      # `releases/latest/download/latest.json` the app reads.
+      - name: Merge the update manifest
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          jq -n \
+            --arg app_version "$version" \
+            --arg published_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --slurpfile windows dist/windows.json \
+            --slurpfile linux dist/linux.json \
+            '{app_version: $app_version, published_at: $published_at, windows: $windows[0], linux: $linux[0]}' \
+            > dist/latest.json
+          cat dist/latest.json
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            dist/latest.json
+            dist/zzzgui.exe
+            dist/zzzcap.exe
+            dist/zzzgui
+            dist/zzzcap
             dist/zzz-packet-capture-0delay-win64.zip
             dist/zzz-packet-capture-linux-x86_64.tar.gz
           generate_release_notes: true
