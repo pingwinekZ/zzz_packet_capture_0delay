@@ -189,7 +189,7 @@ mod tests {
         assert_eq!(datamine.disc_stat.add_value, 6);
         assert_eq!(datamine.disc_info.lock, 5);
         assert_eq!(datamine.disc_info.trash, 12);
-        assert_eq!(datamine.xor_seeds.len(), 4);
+        assert_eq!(datamine.xor_seeds.len(), 5);
     }
 
     #[test]
@@ -199,6 +199,10 @@ mod tests {
         assert_eq!(seed, 0x9543_521F_C9C8_CAED);
         assert_eq!(datamine.region_for_seed(seed), Some("Europe"));
         assert_eq!(datamine.seed_for_region("Nope"), None);
+
+        // CN was added after the first four seeds (AleXu224/zzz_packet_capture
+        // 6d34a66), so a build that drops it stops detecting CN captures.
+        assert_eq!(datamine.seed_for_region("CN"), Some(0xE22C_13DF_FEA6_41FE));
 
         // The region name with punctuation in it is a real key.
         assert_eq!(

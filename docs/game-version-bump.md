@@ -192,7 +192,8 @@ fails, the bump is not finished — see the note it prints.
   not covered by the census.
 - **The delete path**, unless you dismantled something during the capture.
 - **Other regions.** The seeds are per region; a capture proves the region it was
-  recorded in. Check `xorSeeds` for all four if a user reports nothing decoding.
+  recorded in. Check `xorSeeds` for every region (Europe, America, Asia,
+  `TW,HK,MO` and `CN` at 3.4) if a user reports nothing decoding.
 - **A wrong-but-parseable field** that has no invariant. That is what the golden
   expectation and the in-game cross-check in step 5 are for.
 
