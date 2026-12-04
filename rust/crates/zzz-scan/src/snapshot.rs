@@ -476,6 +476,22 @@ impl Inventory {
                 if !matches!(field.value, Value::Varint(_) | Value::LengthDelimited(_)) {
                     continue;
                 }
+                // A length-delimited value that parses as a nested message is a
+                // message, not a packed uid list. Since 3.4 the item sync carries
+                // material/currency updates as `{9: count, 10: item id}` messages
+                // next to the discs, and read as packed varints their count can
+                // equal a disc uid: an enhancement then "deleted" a random disc
+                // from the export while the game still had it. Skipping messages
+                // can only miss a removal (the disc stays until the next login),
+                // never invent one.
+                if matches!(field.value, Value::LengthDelimited(_))
+                    && field
+                        .value
+                        .as_message()
+                        .is_some_and(|nested| !nested.is_empty())
+                {
+                    continue;
+                }
                 for uid in collect_uints(&field.value) {
                     let removed = self.discs.iter().find(|disc| disc.uid == uid).cloned();
                     if self.remove_disc(uid) {
@@ -1042,6 +1058,42 @@ mod tests {
                 field: 99
             }]
         );
+    }
+
+    #[test]
+    fn the_fallback_ignores_item_updates_whose_count_matches_a_disc_uid() {
+        // 3.4: an enhancement's sync carries the spent materials as nested
+        // `{9: count, 10: item id}` messages in a field datamine does not know.
+        // Read as packed varints the count 2373 is a disc uid; the disc must
+        // survive (captured 2026-12-04: the game still listed it).
+        let datamine = datamine();
+        let mut inventory = Inventory::new();
+        inventory.upsert_disc(DiscInfo {
+            uid: 2373,
+            ..DiscInfo::default()
+        });
+
+        let item = Message {
+            fields: vec![
+                Field::new(9, Value::Varint(2373)),
+                Field::new(10, Value::Varint(302003)),
+            ],
+        };
+        let mut message = player_sync(&[], &[], &[], &[], &[]);
+        let sync = Message {
+            fields: vec![Field::new(15, Value::LengthDelimited(item.encode()))],
+        };
+        message.fields.push(Field::new(
+            datamine.sync_item_data.item_sync,
+            Value::LengthDelimited(sync.encode()),
+        ));
+
+        let mut events = Vec::new();
+        let mut changes = Vec::new();
+        let result = inventory.apply_player_sync(&message, &datamine, &mut events, &mut changes);
+        assert!(!result.changed);
+        assert_eq!(inventory.discs.len(), 1);
+        assert!(events.is_empty());
     }
 
     #[test]
