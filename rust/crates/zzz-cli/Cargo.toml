@@ -12,6 +12,9 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
+# `replay --expect` compares two ZOD exports by value, so the difference it
+# prints names the field that changed instead of the byte offset.
+serde_json.workspace = true
 zzz-capture = { path = "../zzz-capture" }
 zzz-crypto = { path = "../zzz-crypto" }
 zzz-export = { path = "../zzz-export" }

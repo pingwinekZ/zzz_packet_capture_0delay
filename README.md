@@ -34,6 +34,11 @@ Features of the fork are:
 so there is no data folder and nothing to download: a game update (new field
 numbers or new names) always arrives as a new build.
 
+The order to work in when the game updates is [`docs/game-version-bump.md`](docs/game-version-bump.md):
+record a capture, run `zzzcli census` to see which field numbers moved, probe the
+ones that did, then confirm the result by invariant and with the committed golden
+session (`cargo test -p zzz-export --test golden_session`).
+
 The app itself updates in place too. When a newer release is published the
 window offers `Update to X`, downloads it and verifies every file against the
 SHA-256 in that release's `latest.json`; `Restart to update` then swaps the

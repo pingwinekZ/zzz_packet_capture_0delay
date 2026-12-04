@@ -21,6 +21,8 @@ use zzz_gamedata::GameData;
 use zzz_scan::{rarity_key, DecodeEvent, DiscStat, Scanner};
 use zzz_wire::{Message, Value};
 
+mod census;
+
 /// The biggest packet either backend can hand over (`WINDIVERT_MTU_MAX`, and
 /// also libpcap's 16-bit snaplen).
 const BUFFER_SIZE: usize = 0xFFFF;
@@ -71,6 +73,12 @@ enum Command {
         /// carries the whole inventory, so this is hundreds of lines.
         #[arg(long)]
         discs: bool,
+        /// Compare the export this replay produces against a ZOD JSON file and
+        /// fail on a difference. This is how a recording becomes a regression
+        /// fixture, and how a game update is confirmed: record a session, replay
+        /// it against the committed export, and read the diff.
+        #[arg(long)]
+        expect: Option<PathBuf>,
     },
     /// Dump the decoded protobuf structure of a recorded dump.
     ///
@@ -106,6 +114,31 @@ enum Command {
         /// How deep to expand nested messages.
         #[arg(long, default_value_t = 6)]
         depth: u32,
+    },
+    /// Report what field numbers a capture actually carries, next to what
+    /// `datamine.json` claims.
+    ///
+    /// This is the first command of a game update: it answers, for the whole
+    /// capture at once, which fields datamine names that never appeared, which
+    /// numbers appeared that it does not name, and which fields changed shape. A
+    /// field that moved is both unknown on its new number and missing on its old
+    /// one. `--baseline` diffs two captures, which is how two game versions are
+    /// compared directly.
+    Census {
+        /// Dump to read, as written by `capture` or by the C++ build.
+        #[arg(long = "in", default_value = "captured_packets.json")]
+        input: PathBuf,
+        /// Region whose `xorSeeds` entry this capture used. Tried and scored if
+        /// omitted.
+        #[arg(long)]
+        region: Option<String>,
+        /// Explicit seed as the hex string `datamine.json` stores.
+        #[arg(long)]
+        seed: Option<String>,
+        /// An earlier capture to compare against: what appeared, what moved, what
+        /// went away.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
     },
     /// Write the decoded inventory as the optimizer's ZOD JSON.
     Export {
@@ -237,7 +270,14 @@ fn main() -> ExitCode {
             region,
             seed,
             discs,
-        } => report(replay(&input, region.as_deref(), seed.as_deref(), discs)),
+            expect,
+        } => report(replay(
+            &input,
+            region.as_deref(),
+            seed.as_deref(),
+            discs,
+            expect.as_deref(),
+        )),
         Command::Probe {
             input,
             region,
@@ -252,6 +292,17 @@ fn main() -> ExitCode {
             &cmds,
             limit,
             depth,
+        )),
+        Command::Census {
+            input,
+            region,
+            seed,
+            baseline,
+        } => report(census::run(
+            &input,
+            region.as_deref(),
+            seed.as_deref(),
+            baseline.as_deref(),
         )),
         Command::Export {
             input,
@@ -700,6 +751,7 @@ fn replay(
     region: Option<&str>,
     seed: Option<&str>,
     list_discs: bool,
+    expect: Option<&Path>,
 ) -> Result<(), String> {
     let dump = Dump::load(input).map_err(|error| error.to_string())?;
     let mut min_time = i64::MAX;
@@ -757,7 +809,92 @@ fn replay(
     report_decoding(&data, &label, seed_value, &scanner);
     report_inventory(&data, &scanner, list_discs);
     report_export(&data, &scanner);
+    if let Some(path) = expect {
+        expect_export(&data, &scanner, path)?;
+    }
     Ok(())
+}
+
+/// The export a replay produced, against a committed one.
+///
+/// This is the `replay --expect` half of the regression fixtures: a recording is
+/// only useful as a fixture if replaying it is compared with the export it is
+/// supposed to produce, and a version bump is only confirmed if a fresh capture
+/// produces the same answer as the old one.
+fn expect_export(data: &GameData, scanner: &Scanner<'_>, path: &Path) -> Result<(), String> {
+    let produced = Izod::from_inventory(
+        scanner.inventory(),
+        &NanokaNames(&data.nanoka),
+        &ExportSettings::default(),
+    )
+    .map_err(|error| format!("the export this replay produces fails: {error}"))?;
+    let actual_text = produced.to_json();
+    let expected_text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let expected: serde_json::Value = serde_json::from_str(&expected_text)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let actual: serde_json::Value = serde_json::from_str(&actual_text)
+        .map_err(|error| format!("the produced export is not JSON: {error}"))?;
+
+    if expected == actual {
+        println!("\nexport matches {}", path.display());
+        return Ok(());
+    }
+    let mut differences = Vec::new();
+    compare_json(&expected, &actual, "", &mut differences);
+    println!("\nexport does NOT match {}", path.display());
+    for line in differences.iter().take(40) {
+        println!("  {line}");
+    }
+    if differences.len() > 40 {
+        println!("  … {} more", differences.len() - 40);
+    }
+    Err(format!(
+        "the export differs from {} ({} difference(s)); if the capture is newer than the \
+         expectation, this is the game update to explain, not a test to update",
+        path.display(),
+        differences.len()
+    ))
+}
+
+/// Path-level differences between two JSON values, for `--expect`.
+fn compare_json(
+    expected: &serde_json::Value,
+    actual: &serde_json::Value,
+    path: &str,
+    out: &mut Vec<String>,
+) {
+    match (expected, actual) {
+        (serde_json::Value::Object(left), serde_json::Value::Object(right)) => {
+            for (key, value) in left {
+                match right.get(key) {
+                    Some(other) => compare_json(value, other, &format!("{path}.{key}"), out),
+                    None => out.push(format!("{path}.{key}: missing")),
+                }
+            }
+            for key in right.keys() {
+                if !left.contains_key(key) {
+                    out.push(format!("{path}.{key}: unexpected"));
+                }
+            }
+        }
+        (serde_json::Value::Array(left), serde_json::Value::Array(right)) => {
+            for (index, value) in left.iter().enumerate() {
+                match right.get(index) {
+                    Some(other) => compare_json(value, other, &format!("{path}[{index}]"), out),
+                    None => out.push(format!("{path}[{index}]: missing")),
+                }
+            }
+            if right.len() > left.len() {
+                out.push(format!(
+                    "{path}: {} extra entry(ies)",
+                    right.len() - left.len()
+                ));
+            }
+        }
+        (left, right) if left != right => out.push(format!("{path}: expected {left}, got {right}")),
+        _ => {}
+    }
 }
 
 /// `zzzcli probe`: the protobuf in this dump, as it actually is.

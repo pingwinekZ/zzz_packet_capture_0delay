@@ -1,0 +1,86 @@
+name: ci
+
+# The same three checks `release` runs before it packages, but on every pull
+# request and every push to master. `release` only runs for tags, so without this
+# a pull request arrives with nothing having compiled it.
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+env:
+  WINDIVERT_VERSION: 2.2.2
+  # Same pinned driver the release build fetches; the capture crate's build script
+  # expects it beside the sources.
+  WINDIVERT_SHA512: 92eb2ef98ced175d44de1cdb7c52f2ebc534b6a997926baeb83bfe94cba9287b438f796aff11f6163918bcdbc25bcd4e3383715f139f690d207ce219f846a345
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Fetch WinDivert
+        run: |
+          $wd = "rust/.windivert"
+          $zip = "$wd/WinDivert-$env:WINDIVERT_VERSION-A.zip"
+          $dir = "$wd/WinDivert-$env:WINDIVERT_VERSION-A"
+          New-Item -ItemType Directory $wd -Force | Out-Null
+          Invoke-WebRequest `
+            -Uri "https://github.com/basil00/WinDivert/releases/download/v$env:WINDIVERT_VERSION/WinDivert-$env:WINDIVERT_VERSION-A.zip" `
+            -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA512).Hash.ToLower()
+          if ($hash -ne $env:WINDIVERT_SHA512) { throw "WinDivert hash mismatch" }
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          # Tolerate a top-level folder inside the archive.
+          $nested = Get-ChildItem $dir -Directory | Where-Object { Test-Path "$($_.FullName)/x64/WinDivert.dll" } | Select-Object -First 1
+          if ($nested -and $nested.FullName -ne $dir -and -not (Test-Path "$dir/x64/WinDivert.dll")) {
+            Get-ChildItem $nested.FullName | Move-Item -Destination $dir -Force
+            Remove-Item $nested.FullName -Recurse -Force
+          }
+
+      - name: Check and test
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets
+          cargo test --workspace
+        working-directory: rust
+
+  test-linux:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libpcap-dev \
+            libxkbcommon-dev \
+            libwayland-dev \
+            libx11-dev \
+            libgl1-mesa-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Check and test
+        run: |
+          cargo fmt --check
+          cargo clippy --workspace --all-targets
+          cargo test --workspace
+        working-directory: rust
