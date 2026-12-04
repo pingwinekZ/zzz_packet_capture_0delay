@@ -561,7 +561,11 @@ mod tests {
     fn never_offers_the_same_or_an_older_release() {
         let gui = fake_exe(1);
         let cli = fake_exe(2);
-        for version in ["0.0.1", "0.0.0"] {
+        // Relative to this build: a source build reports `0.0.0-g<sha>`, so a
+        // fixed "0.0.1" is newer than it, not older.
+        let current = Version::parse(VERSION).expect("this build's version parses");
+        let older = format!("{}.0.0", current.major.saturating_sub(1));
+        for version in [VERSION, older.as_str()] {
             let downloader =
                 StaticDownloader::new().with(LATEST_URL, manifest(version, &gui, &cli));
             assert_eq!(check(&downloader, None).unwrap(), None, "version {version}");
