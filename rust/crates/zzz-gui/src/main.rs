@@ -347,19 +347,24 @@ impl App {
         // The server starts before the capture, exactly as the reference's
         // toggle does, so a client that connects during the login is served —
         // with the latest snapshot once there is one.
-        let server = if self.live_export {
-            let server = Arc::new(Server::new());
-            match server.start(LIVE_PORT) {
-                Ok(()) => Some(server),
-                Err(error) => {
-                    let _ = log_tx.send(format!("ws: {error}; continuing without live export"));
-                    self.live_export = false;
-                    None
-                }
+        // The server exists for every capture, even with live export off, so the
+        // session below is wired to it (broadcasts and the snapshot hook) and the
+        // toggle can start its listener mid-capture. It only listens while live
+        // export is on; broadcasting to a stopped server does nothing.
+        let server = Arc::new(Server::new());
+        {
+            let log_tx = log_tx.clone();
+            server.on_log(move |line| {
+                let _ = log_tx.send(line.to_string());
+            });
+        }
+        if self.live_export {
+            if let Err(error) = server.start(LIVE_PORT) {
+                let _ = log_tx.send(format!("ws: {error}; continuing without live export"));
+                self.live_export = false;
             }
-        } else {
-            None
-        };
+        }
+        let server = Some(server);
 
         // WinDivert is embedded in this build; write it beside the executable
         // when it is not there yet. A failure is not fatal here — the open below
@@ -721,10 +726,10 @@ impl App {
             ui.weak("waiting for data files…");
         }
 
-        // The live-export toggle. Turning it on mid-capture starts the server
-        // immediately and the next snapshot is served; turning it off stops it,
-        // exactly like the reference's toggle. Turning it on while idle arms
-        // it: the server starts with the next capture.
+        // The live-export toggle. Turning it on mid-capture starts the capture's
+        // server, which the session already feeds, so a client is served the
+        // latest snapshot at once; turning it off stops the listener. Turning it
+        // on while idle arms it: the server starts with the next capture.
         let toggle = egui::Button::new(if self.live_export {
             "Live export: On"
         } else {
@@ -734,30 +739,31 @@ impl App {
             self.live_export = !self.live_export;
             match (&mut self.running, self.live_export) {
                 (Some(running), true) => {
-                    let server = Arc::new(Server::new());
-                    if let Some(log_tx) = &self.log_tx {
-                        let log_tx = log_tx.clone();
-                        server.on_log(move |line| {
-                            let _ = log_tx.send(line.to_string());
-                        });
-                    }
-                    match server.start(LIVE_PORT) {
-                        Ok(()) => {
-                            running.server = Some(server);
-                            let _ = self.log_tx.as_ref().map(|tx| {
-                                tx.send(format!("ws: listening on ws://127.0.0.1:{LIVE_PORT}/ws"))
-                            });
-                        }
-                        Err(error) => {
-                            self.live_export = false;
-                            if let Some(log_tx) = &self.log_tx {
-                                let _ = log_tx.send(format!("ws: {error}"));
+                    // A new server here would not be the one the session
+                    // broadcasts to, and it would have no snapshot hook: clients
+                    // could connect but never receive anything.
+                    if let Some(server) = &running.server {
+                        match server.start(LIVE_PORT) {
+                            Ok(()) => {
+                                let _ = self.log_tx.as_ref().map(|tx| {
+                                    tx.send(format!(
+                                        "ws: listening on ws://127.0.0.1:{LIVE_PORT}/ws"
+                                    ))
+                                });
+                            }
+                            Err(error) => {
+                                self.live_export = false;
+                                if let Some(log_tx) = &self.log_tx {
+                                    let _ = log_tx.send(format!("ws: {error}"));
+                                }
                             }
                         }
                     }
                 }
                 (Some(running), false) => {
-                    if let Some(server) = running.server.take() {
+                    // Stop listening but keep the server: the session holds it,
+                    // and turning live export back on restarts the same one.
+                    if let Some(server) = &running.server {
                         server.stop();
                     }
                 }
