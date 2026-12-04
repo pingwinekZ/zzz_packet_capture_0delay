@@ -23,6 +23,11 @@ jobs:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so `git describe` finds the tags here exactly as it
+          # does in a developer's checkout; a shallow clone reports a bare
+          # commit hash instead of the version "3.4.3-2-gabc1234".
+          fetch-depth: 0
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -62,6 +67,11 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history so `git describe` finds the tags here exactly as it
+          # does in a developer's checkout; a shallow clone reports a bare
+          # commit hash instead of the version "3.4.3-2-gabc1234".
+          fetch-depth: 0
 
       - name: Install system dependencies
         run: |
