@@ -1,5 +1,5 @@
 # About
-A packet capture based scanner for Zenless Zone Zero. Used to quickly gather all your discs, engines and agents data from the game in a single click. Supports game version **3.3** (`OSPRODWin3.3.0`).
+A packet capture based scanner for Zenless Zone Zero. Used to quickly gather all your discs, engines and agents data from the game in a single click. Supports game version **3.4**, including the CN region that arrived in 3.4.1.
 
 It can be used to quickly import all your data into [Zenless Optimizer](https://pingwinekz.github.io/zenless-optimizer-0delay/) or other tools that accept the same data format.
 
