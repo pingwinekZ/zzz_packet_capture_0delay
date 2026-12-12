@@ -238,6 +238,10 @@ pub struct Inventory {
     pub discs: Vec<DiscInfo>,
     pub engines: Vec<WeaponInfo>,
     pub agents: Vec<AgentInfo>,
+    /// The player's own uid — the number the game shows — from the message that
+    /// carries it. Absent when the capture started after the login, which is how
+    /// a capture of a running game begins.
+    pub player_uid: Option<u32>,
 }
 
 impl Inventory {

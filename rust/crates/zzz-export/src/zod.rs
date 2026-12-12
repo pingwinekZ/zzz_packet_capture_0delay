@@ -56,6 +56,8 @@ pub struct IDisc {
     pub lock: bool,
     pub trash: bool,
     pub substats: Vec<ISubstat>,
+    /// The disc's uid in the capture. `None` when the UIDs filter is off.
+    pub uid: Option<u32>,
 }
 
 /// `Serialization::Zod::IEngine`.
@@ -71,6 +73,8 @@ pub struct IEngine {
     pub lock: bool,
     /// The uid the game knows it by, e.g. `zzz_wengine_15031`.
     pub id: String,
+    /// The same uid as a number. `None` when the UIDs filter is off.
+    pub uid: Option<u32>,
 }
 
 /// `Serialization::Zod::IAgent`.
@@ -100,6 +104,10 @@ pub struct IAgent {
     pub wengine_phase: Option<u8>,
     /// The agent's export key, repeated.
     pub id: String,
+    /// The avatar id the capture keys agents by. `None` when the UIDs filter is
+    /// off. The capture has no other uid for an agent: the game identifies one by
+    /// its avatar id, and the equipped items carry uids of their own.
+    pub uid: Option<u32>,
 }
 
 /// `Serialization::Zod::IZOD`.
@@ -108,6 +116,9 @@ pub struct Izod {
     pub format: String,
     pub version: u8,
     pub source: String,
+    /// The player's own uid, the number the game shows. `None` when the UIDs
+    /// filter is off, or when the capture started after the login.
+    pub player_uid: Option<u32>,
     /// `None` when agents were not exported; `Some(vec![])` when the filter kept
     /// nothing. The site treats those differently.
     pub characters: Option<Vec<IAgent>>,
@@ -199,6 +210,7 @@ impl Default for Izod {
             format: ZOD_FORMAT.to_string(),
             version: ZOD_VERSION,
             source: ZOD_SOURCE.to_string(),
+            player_uid: None,
             characters: None,
             discs: None,
             wengines: None,
@@ -244,11 +256,20 @@ impl Izod {
         // The agent's per-engine fields are part of the w-engine equip link, so
         // they are written only when both the category and that link are on.
         let engine_link = settings.export_engines && settings.export_engine_equip_status;
+        // The uids are not part of what the optimizer reads, so they are written
+        // only when the filter is on and are absent otherwise.
+        let include_uid = settings.export_uids;
 
         let characters = if settings.export_agents {
             let mut out = Vec::new();
             for agent in &inventory.agents {
-                out.push(agent_export(agent, &engines_by_uid, names, engine_link)?);
+                out.push(agent_export(
+                    agent,
+                    &engines_by_uid,
+                    names,
+                    engine_link,
+                    include_uid,
+                )?);
             }
             Some(out)
         } else {
@@ -263,6 +284,7 @@ impl Izod {
                     &disc_owner,
                     names,
                     settings.export_disc_equip_status,
+                    include_uid,
                 )?);
             }
             Some(out)
@@ -278,6 +300,7 @@ impl Izod {
                     &engine_owner,
                     names,
                     settings.export_engine_equip_status,
+                    include_uid,
                 )?);
             }
             Some(out)
@@ -292,6 +315,11 @@ impl Izod {
             characters,
             discs,
             wengines,
+            player_uid: if include_uid {
+                inventory.player_uid
+            } else {
+                None
+            },
         })
     }
 
@@ -352,6 +380,9 @@ impl Izod {
                     .as_ref()
                     .map(|list| json::array(&map_json(list, IEngine::to_json))),
             ),
+            // Last, so it is the first thing to look for at the end of a large
+            // file rather than a key buried between the header and the lists.
+            ("playerUid", self.player_uid.map(json::number)),
         ])
     }
 }
@@ -399,6 +430,7 @@ impl IDisc {
                 "substats",
                 Some(json::array(&map_json(&self.substats, ISubstat::to_json))),
             ),
+            ("uid", self.uid.map(json::number)),
         ])
     }
 }
@@ -418,6 +450,7 @@ impl IEngine {
             ),
             ("lock", Some(json::boolean(self.lock))),
             ("id", Some(json::string(&self.id))),
+            ("uid", self.uid.map(json::number)),
         ])
     }
 }
@@ -443,6 +476,7 @@ impl IAgent {
             ),
             ("wenginePhase", self.wengine_phase.map(json::number)),
             ("id", Some(json::string(&self.id))),
+            ("uid", self.uid.map(json::number)),
         ])
     }
 }
@@ -464,6 +498,7 @@ fn agent_export(
     engines: &BTreeMap<u32, &WeaponInfo>,
     names: &dyn Names,
     engine_link: bool,
+    include_uid: bool,
 ) -> Result<IAgent, ExportError> {
     let key = to_zod_key(character_name(names, agent.id)?);
     let skill = |position: usize| -> Result<u32, ExportError> {
@@ -511,6 +546,7 @@ fn agent_export(
         wengine_key,
         wengine_phase,
         id: key,
+        uid: include_uid.then_some(agent.id),
     })
 }
 
@@ -520,6 +556,7 @@ fn disc_export(
     owners: &BTreeMap<u32, String>,
     names: &dyn Names,
     export_equip: bool,
+    include_uid: bool,
 ) -> Result<IDisc, ExportError> {
     let set_id = disc.set_id();
     let set_name = names
@@ -558,6 +595,7 @@ fn disc_export(
         lock: disc.lock,
         trash: disc.trash,
         substats,
+        uid: include_uid.then_some(disc.uid),
     })
 }
 
@@ -567,6 +605,7 @@ fn engine_export(
     owners: &BTreeMap<u32, String>,
     names: &dyn Names,
     export_equip: bool,
+    include_uid: bool,
 ) -> Result<IEngine, ExportError> {
     Ok(IEngine {
         key: to_zod_key(weapon_name(names, engine.id)?),
@@ -576,6 +615,7 @@ fn engine_export(
         location: export_equip.then(|| owners.get(&engine.uid).cloned().unwrap_or_default()),
         lock: false,
         id: format!("zzz_wengine_{}", engine.uid),
+        uid: include_uid.then_some(engine.uid),
     })
 }
 
@@ -681,9 +721,16 @@ mod tests {
                 ],
                 ..DiscInfo::default()
             }],
+            player_uid: None,
         };
 
-        let zod = Izod::from_inventory(&inventory, &names, &ExportSettings::default()).unwrap();
+        // The reference never writes uids, so this byte comparison turns them
+        // off; the default has them on.
+        let settings = ExportSettings {
+            export_uids: false,
+            ..ExportSettings::default()
+        };
+        let zod = Izod::from_inventory(&inventory, &names, &settings).unwrap();
         assert_eq!(
             zod.to_json(),
             concat!(
@@ -699,6 +746,77 @@ mod tests {
                 r#""location":"Anby","lock":false,"id":"zzz_wengine_25"}]}"#,
             )
         );
+    }
+
+    /// The uids are the one filter that adds data instead of dropping it, and it
+    /// is on by default; turning it off is what gives the reference's bytes.
+    #[test]
+    fn the_uid_filter_adds_the_captured_uids() {
+        let names = reference_names();
+        // Arbitrary: the export writes whatever the capture carried, and does
+        // not look at the server prefix (10, 13, 15, 17 or 1-3).
+        let inventory = Inventory {
+            player_uid: Some(1_500_000_001),
+            agents: vec![AgentInfo {
+                id: 1011,
+                level: 60,
+                weapon_uid: 25,
+                skills: (0..6)
+                    .map(|kind| AvatarSkillLevel {
+                        skill_type: kind,
+                        level: 1,
+                    })
+                    .collect(),
+                ..AgentInfo::default()
+            }],
+            engines: vec![WeaponInfo {
+                id: 25,
+                uid: 12_001,
+                level: 60,
+                ..WeaponInfo::default()
+            }],
+            discs: vec![DiscInfo {
+                uid: 900,
+                id: 31341,
+                level: 15,
+                main_stat: DiscStat {
+                    key: 11103,
+                    ..DiscStat::default()
+                },
+                ..DiscInfo::default()
+            }],
+        };
+
+        // On by default: the uids come out without asking.
+        let json = Izod::from_inventory(&inventory, &names, &ExportSettings::default())
+            .unwrap()
+            .to_json();
+        assert!(json.contains(r#""uid":900"#), "{json}");
+        assert!(json.contains(r#""uid":12001"#), "{json}");
+        assert!(json.contains(r#""uid":1011"#), "{json}");
+        assert!(json.contains(r#""playerUid":1500000001"#), "{json}");
+
+        // Turned off, the file is the reference's again: no uid anywhere.
+        let settings = ExportSettings {
+            export_uids: false,
+            ..ExportSettings::default()
+        };
+        let plain = Izod::from_inventory(&inventory, &names, &settings)
+            .unwrap()
+            .to_json();
+        assert!(!plain.contains("uid"), "{plain}");
+
+        // A capture that started mid-game has no login, so the player uid is
+        // unknown; the record uids are still written.
+        let inventory = Inventory {
+            player_uid: None,
+            ..inventory
+        };
+        let json = Izod::from_inventory(&inventory, &names, &ExportSettings::default())
+            .unwrap()
+            .to_json();
+        assert!(!json.contains("playerUid"), "{json}");
+        assert!(json.contains(r#""uid":900"#), "{json}");
     }
 
     #[test]
@@ -921,6 +1039,7 @@ mod tests {
                     ..DiscInfo::default()
                 },
             ],
+            player_uid: None,
         };
         // A second agent so the owner maps are populated in a predictable order.
         inventory.agents.push(AgentInfo {

@@ -154,6 +154,18 @@ fn schemes(datamine: &Datamine) -> Vec<(u32, Node)> {
                 fields: vec![spec(9, "key (base64 RSA block)", Tag::Bytes)],
             },
         ),
+        // The message that carries the player's own uid and nothing else. The
+        // name is this project's label for it — no datamine table has the real
+        // one — and it exists so a game update that moves the uid shows up as an
+        // unknown number beside a missing `uid`, instead of the player uid just
+        // going quietly missing from the export.
+        (
+            datamine.player_uid.cmd,
+            Node {
+                name: "PlayerUidNotify",
+                fields: vec![spec(datamine.player_uid.uid, "uid", Tag::Varint)],
+            },
+        ),
         (
             datamine.cmd_get_equip_data_sc_rsp,
             Node {
@@ -406,12 +418,16 @@ fn collect(dump: &Dump, data: &GameData, seed: u64) -> BTreeMap<u16, CmdShape> {
             else {
                 continue;
             };
+            let node = schemes.get(&u32::from(command_id));
             let shape = out.entry(command_id).or_insert_with(|| CmdShape {
-                name: crate::command_name(data, command_id).to_string(),
+                // A command with a shape gets that shape's name, which is
+                // readable. The protonap name is the game's obfuscated one.
+                name: node
+                    .map_or_else(|| crate::command_name(data, command_id), |node| node.name)
+                    .to_string(),
                 ..CmdShape::default()
             });
             shape.count += 1;
-            let node = schemes.get(&u32::from(command_id));
             absorb(&message, node, &mut Vec::new(), shape, MAX_DEPTH);
         }
     }
@@ -665,6 +681,19 @@ mod tests {
                 Value::LengthDelimited(item_sync.encode()),
             )],
         }
+    }
+
+    /// The command that carries the player uid is in the scheme table, so a game
+    /// update that moves the uid is reported as unknown-there, missing-here — not
+    /// as a uid that quietly stops arriving.
+    #[test]
+    fn the_player_uid_command_names_its_field() {
+        let datamine = datamine();
+        let schemes: BTreeMap<u32, Node> = schemes(&datamine).into_iter().collect();
+        let node = &schemes[&datamine.player_uid.cmd];
+        assert_eq!(node.name, "PlayerUidNotify");
+        assert_eq!(node.fields[0].number, datamine.player_uid.uid);
+        assert_eq!(node.fields[0].name, "uid");
     }
 
     #[test]

@@ -104,6 +104,14 @@ pub struct EquipDismantle {
     pub uids: u32,
 }
 
+/// The message that carries the player's own uid — the number the game shows —
+/// and nothing else. It arrives during the login, once.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PlayerUidFields {
+    pub cmd: u32,
+    pub uid: u32,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 pub struct Datamine {
     /// Region name -> 16-hex-digit XOR seed.
@@ -122,6 +130,10 @@ pub struct Datamine {
     pub cmd_player_sync_sc_notify: u32,
     #[serde(rename = "cmdDismantleEquipCsReq")]
     pub cmd_dismantle_equip_cs_req: u32,
+    /// The player's own uid message: `cmd` is the command id, `uid` the field.
+    /// Read with `census` if a game update moves it.
+    #[serde(rename = "playerUid")]
+    pub player_uid: PlayerUidFields,
 
     #[serde(rename = "syncAvatarData")]
     pub sync_avatar_data: SyncAvatarData,
@@ -189,6 +201,8 @@ mod tests {
         assert_eq!(datamine.disc_stat.add_value, 6);
         assert_eq!(datamine.disc_info.lock, 5);
         assert_eq!(datamine.disc_info.trash, 12);
+        assert_eq!(datamine.player_uid.cmd, 5119);
+        assert_eq!(datamine.player_uid.uid, 15);
         assert_eq!(datamine.xor_seeds.len(), 5);
     }
 

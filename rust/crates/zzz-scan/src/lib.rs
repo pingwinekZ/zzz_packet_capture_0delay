@@ -34,6 +34,9 @@ pub enum DecodeEvent {
     ServerRandKey { key: u64 },
     /// The token response arrived but no usable key could be read from it.
     ServerRandKeyFailed { error: SessionError },
+    /// The player's own uid, from the message that carries that number alone.
+    /// This is the uid the game shows in its own UI.
+    PlayerUid { uid: u32 },
     /// The client's seed was recovered and the session pad installed.
     SessionKey { found: BruteForceMatch },
     /// No seed in the window made the body parse.
@@ -172,11 +175,22 @@ impl<'a> Decoder<'a> {
                 // into submessages) before anything reads a value.
                 xor_proto_fields(&mut message, self.nap.entry_by_cmd(command_id), self.nap);
                 self.stats.decoded += 1;
+                // The player's own uid arrives in its own little message, and it
+                // is the number the game shows. It is not the login response's
+                // uid: that one is an account id, a different number.
+                let player_uid = if u32::from(command_id) == self.datamine.player_uid.cmd {
+                    Session::player_uid(&message, self.datamine.player_uid.uid)
+                } else {
+                    None
+                };
                 events.push(DecodeEvent::Message {
                     command_id,
                     message,
                     bytes: decrypted.len(),
                 });
+                if let Some(uid) = player_uid {
+                    events.push(DecodeEvent::PlayerUid { uid });
+                }
             }
             Err(_) => {
                 self.stats.proto_failures += 1;
@@ -280,6 +294,9 @@ impl<'a> Scanner<'a> {
                             _ => {}
                         }
                     }
+                }
+                if let DecodeEvent::PlayerUid { uid } = &event {
+                    self.inventory.player_uid = Some(*uid);
                 }
                 events.push(event);
             }

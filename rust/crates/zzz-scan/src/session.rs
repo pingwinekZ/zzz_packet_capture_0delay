@@ -132,6 +132,22 @@ impl Session {
         Err(SessionError::ServerRandKeyNotFound)
     }
 
+    /// The player's uid, from the message that carries it: field `number` of
+    /// `datamine.json`'s `playerUid`. The reference never reads this field, so
+    /// its number comes from the capture rather than from the reference code.
+    ///
+    /// A value that is not a non-zero 32-bit number is not a uid, and returns
+    /// `None` rather than a number that only looks like one.
+    pub fn player_uid(message: &Message, number: u32) -> Option<u32> {
+        let value = message
+            .fields
+            .iter()
+            .rev()
+            .filter(|field| field.number == number)
+            .find_map(|field| field.value.as_varint())?;
+        (value > 0 && value <= u64::from(u32::MAX)).then_some(value as u32)
+    }
+
     /// `Session::bruteForceClientRandKey`.
     ///
     /// A successful protobuf parse is the whole test — the original has nothing
@@ -210,6 +226,41 @@ mod tests {
             Value::LengthDelimited(b64_encode(&ciphertext).into_bytes()),
         ));
         message.encode()
+    }
+
+    /// The player uid is a field of its own message, and the number is the one
+    /// `datamine.json` carries: 15 in the 3.4 capture this build was checked
+    /// against.
+    ///
+    /// The value itself is whatever the capture carries. The server's leading
+    /// digits — 10 America, 13 Asia, 15 Europe, 17 TW/HK/MO, 1-3 China — are the
+    /// game's business, and nothing here reads or checks them.
+    #[test]
+    fn reads_the_player_uid_from_its_field() {
+        let uid_field = |uid: u64| {
+            let message = Message {
+                fields: vec![
+                    Field::new(1, Value::Varint(299)),
+                    Field::new(15, Value::Varint(uid)),
+                    Field::new(2, Value::LengthDelimited(b"not a uid".to_vec())),
+                ],
+            };
+            Session::player_uid(&message, 15)
+        };
+
+        // Europe and Asia, to pin that no prefix is assumed.
+        assert_eq!(uid_field(1_500_001_025), Some(1_500_001_025));
+        assert_eq!(uid_field(1_300_000_007), Some(1_300_000_007));
+        // The wrong number finds nothing rather than a plausible-looking field.
+        assert_eq!(
+            Session::player_uid(
+                &Message {
+                    fields: vec![Field::new(2, Value::Varint(1_500_001_025))],
+                },
+                15,
+            ),
+            None
+        );
     }
 
     #[test]

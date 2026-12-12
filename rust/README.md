@@ -264,7 +264,7 @@ toggle arrives as an ordinary sync — which is also why the live export refresh
 when one is flipped. The numbers were found by marking a disc for discard and
 then locking it in a capture, not by guessing between the disc's bool fields.
 
-The export has five filters, all on by default. `--no-agents`, `--no-discs` and
+The export has six filters, all on by default. `--no-agents`, `--no-discs` and
 `--no-engines` leave a category *out of the file*. That is not the same as
 writing it empty, and it is not a cosmetic choice: an absent list tells the site
 to keep what it imported last time, while an empty one clears it.
@@ -274,9 +274,17 @@ to keep what it imported last time, while an empty one clears it.
 `wengineKey`/`wenginePhase`. With the key gone the site sees those items as
 unequipped; it does not delete the records.
 
+`--no-uids` is the one switch that removes rather than adds. By default the
+export writes each disc's and w-engine's `uid`, each agent's avatar id as `uid`,
+and `playerUid` — the number the game shows the player, from the login — as the
+last key of the file. `--no-uids` takes all of them out, which is what a file has
+to look like to match the reference byte for byte; the optimizer ignores them
+either way. The player uid arrives with the login, so a capture that started
+mid-game has the record uids but no `playerUid`.
+
 This port has no rarity or level floors. The reference has six, but the encoded
 disc band and the nanoka star rating were never the thing users wanted to filter
-on, so everything captured is written unless one of the five switches above says
+on, so everything captured is written unless one of the switches above says
 otherwise. That is a deliberate divergence from the C++ build.
 
 Two refusals rather than bad output. An inventory that decoded nothing is not
@@ -366,7 +374,11 @@ it to `<name>.old`, then move the new one in). An install interrupted between
 those two calls is what `cleanup` recovers from: if the target is missing but
 `<name>.old` is there, the old build is put back *before* anything is deleted.
 `cleanup` also finishes anything that was still held open (a `zzzcli` running
-while the GUI updated, for instance). The GUI installs, starts the new build and
+while the GUI updated, for instance), and removes `<name>.old` itself: the new
+build starts before the old window closes, so Windows still refuses to delete the
+image the old process runs from — `cleanup` retries that delete for a few seconds
+in the background while the old process exits, instead of leaving the file behind.
+The GUI installs, starts the new build and
 only then closes its window, so a refusal or a build that will not launch is
 reported in a window that is still open.
 
@@ -387,7 +399,7 @@ These are the assertions that make the port trustworthy without needing the game
 | the recorded login | A real capture, when present: handshake keys, 1393 discs, 342 engines, 48 agents, and every w-engine in use at the level cap |
 | `datamine`/`nanoka` | The committed `assets/*.json`, which is what every build embeds |
 | `json` | glaze's escape set, byte by byte, over all 32 control codes |
-| `zod` | The shape and field order the reference writes, the zero-based conversions, the four padded substat slots, the owner maps, the five filters, and every refusal |
+| `zod` | The shape and field order the reference writes, the zero-based conversions, the four padded substat slots, the owner maps, the filters, and every refusal |
 | `zzz-export` | **The C++ implementation itself** — see the export parity section below |
 | all of `zzz-crypto` | **The C++ implementation itself** — see below |
 
@@ -484,7 +496,7 @@ is given the last one.
 The optimizer imports with replace semantics, so what the payload says is what
 the account becomes, and that shapes how a live payload is built:
 
-* **The five filters apply.** The payload is filtered exactly like a file
+* **The filters apply.** The payload is filtered exactly like a file
   export, in `zzzcli live` and in the GUI. `--no-agents` / `--no-discs` /
   `--no-engines` make the whole category absent, which leaves the site's records
   alone. The two equip-status switches instead omit `location` (and, for
@@ -547,9 +559,9 @@ than the read timeout is dropped, where the reference would wait forever.
 cargo run -p zzz-gui --release
 ```
 
-Same layout as the reference — start/stop, the live-export toggle, the five
-sync filters (discs, agents, w-engines, disc equip status,
-w-engine equip status) — plus a right-hand **console** panel that the
+Same layout as the reference — start/stop, the live-export toggle, the sync
+filters (discs, agents, w-engines, disc equip status, w-engine equip status,
+uids) — plus a right-hand **console** panel that the
 reference never had: every disc added, w-engine equipped or unequipped (by
 agent name), and removal is logged with real names as the capture sees it. The
 change log is a ring buffer, so an all-night session cannot grow it without
@@ -557,7 +569,7 @@ bound.
 
 `zzz-gui` runs the `zzz-session` pipeline; `zzzcli live` has its own in
 `zzz-cli`. Both build their payload with `Izod::for_live`, so they apply the same
-payload rules. The GUI passes the same five filters to both its live export and
+payload rules. The GUI passes the same filters to both its live export and
 its "Copy ZOD JSON". On Linux it uses X11 or Wayland and
 needs the usual GL/desktop runtime; the release workflow installs the build
 dependencies (`libxkbcommon-dev`, `libwayland-dev`, `libx11-dev`,

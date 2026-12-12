@@ -4,9 +4,11 @@
 //! whole category: off means the key is absent from the JSON, which the site
 //! reads as "keep what was imported last time". The two `*_equip_status` fields
 //! decide whether an item's equip link is written at all: off means the
-//! `location` key is omitted, so the site sees the item as unequipped.
+//! `location` key is omitted, so the site sees the item as unequipped. The sixth
+//! adds the capture's uids, which the site ignores but a bug report or a diff
+//! against another capture needs.
 
-/// `data::ExportSettings`, reduced to the five filters this port offers.
+/// `data::ExportSettings`, reduced to the six filters this port offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportSettings {
     pub export_discs: bool,
@@ -18,6 +20,11 @@ pub struct ExportSettings {
     /// Write each w-engine's `location`, and each agent's `wengineKey` /
     /// `wenginePhase`. Off omits all three, so the site sees no equip links.
     pub export_engine_equip_status: bool,
+    /// Write every record's capture uid — each disc's and w-engine's `uid`, each
+    /// agent's avatar id — and the player's `playerUid` at the top level. On by
+    /// default, because a uid is what makes a record identifiable across two
+    /// captures; turn it off for a file that must match the reference's bytes.
+    pub export_uids: bool,
 }
 
 impl Default for ExportSettings {
@@ -28,6 +35,7 @@ impl Default for ExportSettings {
             export_engines: true,
             export_disc_equip_status: true,
             export_engine_equip_status: true,
+            export_uids: true,
         }
     }
 }
@@ -44,5 +52,8 @@ mod tests {
         assert!(settings.export_engines);
         assert!(settings.export_disc_equip_status);
         assert!(settings.export_engine_equip_status);
+        // The uids are on too: they are not in the reference's file, but they are
+        // what makes a record identifiable across captures.
+        assert!(settings.export_uids);
     }
 }

@@ -778,6 +778,9 @@ impl App {
         ui.checkbox(&mut self.settings.export_discs, "Discs");
         ui.checkbox(&mut self.settings.export_engines, "W-engines");
         ui.checkbox(&mut self.settings.export_agents, "Agents");
+        // On by default: a uid is what makes a record identifiable across two
+        // captures. Unticking it gives the reference's bytes.
+        ui.checkbox(&mut self.settings.export_uids, "UIDs");
         ui.checkbox(
             &mut self.settings.export_disc_equip_status,
             "Disc equip status",

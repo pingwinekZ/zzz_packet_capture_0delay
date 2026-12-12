@@ -181,6 +181,7 @@ fn edge_inventory() -> Inventory {
     };
 
     Inventory {
+        player_uid: None,
         agents: vec![
             // Wears 12001, which is in the engine list below.
             zzz_scan::AgentInfo {
@@ -246,6 +247,15 @@ fn edge_inventory() -> Inventory {
     }
 }
 
+/// The settings the reference was run with: the uids are on by default here, but
+/// glaze never wrote them, so the goldens must be compared without them.
+fn reference_settings() -> ExportSettings {
+    ExportSettings {
+        export_uids: false,
+        ..ExportSettings::default()
+    }
+}
+
 fn export(inventory: &Inventory, settings: &ExportSettings) -> Option<String> {
     let data = assets();
     if data.nanoka.characters.is_empty() {
@@ -302,7 +312,7 @@ fn the_edge_cases_export_the_reference_bytes() {
         return;
     }
     let expected = std::fs::read_to_string(&golden).expect("the golden reads");
-    let actual = export(&edge_inventory(), &ExportSettings::default()).expect("names are present");
+    let actual = export(&edge_inventory(), &reference_settings()).expect("names are present");
     assert_same_bytes("zod_edge_export.json", &expected, &actual);
 
     // And the fixture really does reach the corners it claims to, so a golden
@@ -310,7 +320,7 @@ fn the_edge_cases_export_the_reference_bytes() {
     let zod = Izod::from_inventory(
         &edge_inventory(),
         &NanokaNames(&assets().nanoka),
-        &ExportSettings::default(),
+        &reference_settings(),
     )
     .expect("the fixture exports");
     let characters = zod.characters.expect("agents are exported");
@@ -373,6 +383,7 @@ fn the_recorded_capture_exports_the_reference_bytes() {
         };
         let list = |key: &str| value[key].as_array().cloned().unwrap_or_default();
         Inventory {
+            player_uid: None,
             discs: list("discs")
                 .iter()
                 .map(|disc| DiscInfo {
@@ -443,7 +454,7 @@ fn the_recorded_capture_exports_the_reference_bytes() {
     assert_same_bytes(
         "zod_export.json",
         &expected,
-        &export(&committed, &ExportSettings::default()).expect("names are present"),
+        &export(&committed, &reference_settings()).expect("names are present"),
     );
 
     // When the dump is here too, the intermediate has to be what the pipeline

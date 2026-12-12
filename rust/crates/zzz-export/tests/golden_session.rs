@@ -75,10 +75,15 @@ fn replay() -> Replayed {
     );
 
     let inventory = scanner.inventory();
+    // The expected file is the reference's, which never carries uids, so this
+    // comparison turns them off even though they are on by default.
     let zod = Izod::from_inventory(
         inventory,
         &NanokaNames(&data.nanoka),
-        &ExportSettings::default(),
+        &ExportSettings {
+            export_uids: false,
+            ..ExportSettings::default()
+        },
     )
     .expect("the golden session exports");
     Replayed {

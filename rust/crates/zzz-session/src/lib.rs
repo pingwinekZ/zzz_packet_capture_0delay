@@ -186,6 +186,8 @@ pub struct Session<'a> {
     pending: Dump,
     region: Option<String>,
     callbacks: Callbacks,
+    /// The player uid already announced, so its log line appears once.
+    player_uid: Option<u32>,
     packets: AtomicU64,
     snapshots: AtomicU64,
     last_progress: Mutex<Instant>,
@@ -209,6 +211,7 @@ impl<'a> Session<'a> {
             pending: Dump::new(),
             region: None,
             callbacks,
+            player_uid: None,
             packets: AtomicU64::new(0),
             snapshots: AtomicU64::new(0),
             last_progress: Mutex::new(Instant::now()),
@@ -290,6 +293,7 @@ impl<'a> Session<'a> {
             // snapshot and status callbacks below.
             scanner.take_changes();
             self.scanner = Some(scanner);
+            self.note_player_uid();
             return self.publish().map_err(FeedError::Export);
         }
 
@@ -313,8 +317,28 @@ impl<'a> Session<'a> {
         if changed {
             self.publish().map_err(FeedError::Export)?;
         }
+        self.note_player_uid();
         self.report_status();
         Ok(())
+    }
+
+    /// Announces the player uid once, when the login carries it.
+    ///
+    /// It is worth a console line of its own: a capture made after the login can
+    /// never have it, so seeing it is the proof the capture started early enough.
+    fn note_player_uid(&mut self) {
+        let Some(uid) = self
+            .scanner
+            .as_ref()
+            .map(Scanner::inventory)
+            .and_then(|inventory| inventory.player_uid)
+        else {
+            return;
+        };
+        if self.player_uid != Some(uid) {
+            self.player_uid = Some(uid);
+            self.callbacks.log(format!("player uid: {uid}"));
+        }
     }
 
     /// Sends [`Status`] if anyone is listening.

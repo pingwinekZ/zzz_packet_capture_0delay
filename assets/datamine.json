@@ -12,6 +12,10 @@
     "cmdGetAvatarDataScRsp": 3943,
     "cmdPlayerSyncScNotify": 3283,
     "cmdDismantleEquipCsReq": 5626,
+    "playerUid": {
+        "cmd": 5119,
+        "uid": 15
+    },
     "syncAvatarData": {
         "avatarSync": 10,
         "avatars": 11,

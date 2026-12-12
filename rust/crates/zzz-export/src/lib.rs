@@ -4,7 +4,8 @@
 //! Three layers, in the order they apply:
 //!
 //! 1. [`ExportSettings`] decides what is written at all — the three category
-//!    toggles and the two equip-status toggles.
+//!    toggles, the two equip-status toggles, and the uid toggle (`--no-uids`
+//!    turns off keys the reference never writes).
 //! 2. [`Izod::from_inventory`] converts each captured record into its export
 //!    shape (`IAgent::fromInstance` and friends).
 //! 3. [`Izod::to_json`] serializes it.

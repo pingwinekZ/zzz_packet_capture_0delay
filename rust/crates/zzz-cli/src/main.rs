@@ -236,6 +236,11 @@ struct SelectionArgs {
     /// `wengineKey`/`wenginePhase`.
     #[arg(long)]
     no_engine_equip_status: bool,
+    /// Omit the capture uids, which are written by default: `uid` on every disc,
+    /// w-engine and agent, and the player's `playerUid` at the top level. Use
+    /// this for a file that must match the reference's bytes.
+    #[arg(long)]
+    no_uids: bool,
 }
 
 impl From<&SelectionArgs> for ExportSettings {
@@ -246,6 +251,7 @@ impl From<&SelectionArgs> for ExportSettings {
             export_engines: !selection.no_engines,
             export_disc_equip_status: !selection.no_disc_equip_status,
             export_engine_equip_status: !selection.no_engine_equip_status,
+            export_uids: !selection.no_uids,
         }
     }
 }
@@ -1270,6 +1276,21 @@ fn export(
         ]
         .join(", ")
     ));
+    // The uid arrives with the login, so a mid-game capture has none. Saying so
+    // beats leaving the key silently absent.
+    say(match inventory.player_uid {
+        Some(uid) => format!(
+            "Player uid: {uid}{}",
+            if settings.export_uids {
+                ""
+            } else {
+                " (not written: --no-uids)"
+            }
+        ),
+        None => "Player uid: not in this capture. It arrives with the login, so start the \
+                 capture before the game logs in"
+            .to_string(),
+    });
     Ok(())
 }
 
@@ -1395,6 +1416,14 @@ fn live(options: LiveOptions<'_>) -> Result<(), String> {
             },
         ]
         .join(" ")
+    );
+    println!(
+        "  uids:        {}",
+        if settings.export_uids {
+            "included"
+        } else {
+            "-"
+        }
     );
     match input {
         Some(path) => println!(

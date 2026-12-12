@@ -55,6 +55,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -448,7 +449,7 @@ fn cleanup_with(install_dir: &Path, running: Option<&Path>) {
                 continue;
             }
         }
-        let _ = fs::remove_file(&previous);
+        remove_previous(&previous);
 
         let staged = staging_path(&target);
         if !staged.exists() {
@@ -465,6 +466,31 @@ fn cleanup_with(install_dir: &Path, running: Option<&Path>) {
             staged,
         });
     }
+}
+
+/// Deletes the previous image, and keeps trying for a few seconds if it is
+/// still locked.
+///
+/// The new build is started before the old one exits, so this first attempt —
+/// milliseconds later, at startup — can find the old image still running, and
+/// Windows refuses to delete a running executable. The lock goes away as soon
+/// as that process is gone, so retry in the background instead of leaving
+/// `<name>.old` in the install folder until the next launch.
+fn remove_previous(previous: &Path) {
+    if fs::remove_file(previous).is_ok() || !previous.exists() {
+        return;
+    }
+    let previous = previous.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("zzz-update-cleanup".to_string())
+        .spawn(move || {
+            for _ in 0..100 {
+                std::thread::sleep(Duration::from_millis(100));
+                if fs::remove_file(&previous).is_ok() || !previous.exists() {
+                    return;
+                }
+            }
+        });
 }
 
 /// The directory the running executable lives in, which is where an update is
@@ -756,6 +782,22 @@ mod tests {
         cleanup_with(&dir, Some(&gui_target));
         assert_eq!(fs::read(&gui_target).unwrap(), b"old gui");
         assert!(staged.exists());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn cleanup_removes_the_orphaned_previous_image() {
+        let dir = scratch_dir("cleanup-previous");
+        let gui_target = dir.join(binary_name(GUI_BASE));
+        // What a finished update leaves behind when the first delete attempt hit
+        // the still-running old process.
+        fs::write(&gui_target, b"new gui").unwrap();
+        fs::write(backup_path(&gui_target), b"old gui").unwrap();
+
+        cleanup_with(&dir, Some(&gui_target));
+
+        assert!(!backup_path(&gui_target).exists());
+        assert_eq!(fs::read(&gui_target).unwrap(), b"new gui");
         fs::remove_dir_all(&dir).ok();
     }
 
