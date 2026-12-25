@@ -182,6 +182,7 @@ fn edge_inventory() -> Inventory {
 
     Inventory {
         player_uid: None,
+        materials: Default::default(),
         agents: vec![
             // Wears 12001, which is in the engine list below.
             zzz_scan::AgentInfo {
@@ -247,11 +248,13 @@ fn edge_inventory() -> Inventory {
     }
 }
 
-/// The settings the reference was run with: the uids are on by default here, but
-/// glaze never wrote them, so the goldens must be compared without them.
+/// The settings the reference was run with: the uids and material balances are
+/// on by default here, but glaze never wrote them, so the goldens must be
+/// compared without them.
 fn reference_settings() -> ExportSettings {
     ExportSettings {
         export_uids: false,
+        export_materials: false,
         ..ExportSettings::default()
     }
 }
@@ -384,6 +387,7 @@ fn the_recorded_capture_exports_the_reference_bytes() {
         let list = |key: &str| value[key].as_array().cloned().unwrap_or_default();
         Inventory {
             player_uid: None,
+            materials: Default::default(),
             discs: list("discs")
                 .iter()
                 .map(|disc| DiscInfo {

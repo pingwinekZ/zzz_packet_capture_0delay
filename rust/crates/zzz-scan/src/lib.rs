@@ -25,7 +25,11 @@ pub use model::{
     WeaponInfo,
 };
 pub use session::{BruteForceMatch, Session, SessionError, BRUTE_FORCE_WINDOW_SECONDS};
-pub use snapshot::{ExtractEvent, ExtractSummary, Inventory, ItemChange, SyncResult, Upsert};
+pub use snapshot::{
+    ExtractEvent, ExtractSummary, Inventory, ItemChange, SyncResult, Upsert,
+    MATERIAL_CRYSTALLIZED_PLATING_AGENT, MATERIAL_DENNIES, MATERIAL_ETHER_PLATING_AGENT,
+    MATERIAL_HIFI_MASTER_COPY, MATERIAL_MOLDED_PLATING_AGENT,
+};
 
 /// What decoding one reassembled message produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -285,7 +289,8 @@ impl<'a> Scanner<'a> {
                         match event {
                             ExtractEvent::Discs { .. }
                             | ExtractEvent::Weapons { .. }
-                            | ExtractEvent::Avatars { .. } => {
+                            | ExtractEvent::Avatars { .. }
+                            | ExtractEvent::Bag { .. } => {
                                 self.last_had_load = true;
                             }
                             ExtractEvent::Changes(changes) if !changes.is_empty() => {

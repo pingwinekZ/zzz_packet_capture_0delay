@@ -8,7 +8,8 @@
 //! adds the capture's uids, which the site ignores but a bug report or a diff
 //! against another capture needs.
 
-/// `data::ExportSettings`, reduced to the six filters this port offers.
+/// `data::ExportSettings`, reduced to the filters this port offers, plus the
+/// two capture-only extras (uids and materials) that the reference never writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ExportSettings {
     pub export_discs: bool,
@@ -25,6 +26,10 @@ pub struct ExportSettings {
     /// default, because a uid is what makes a record identifiable across two
     /// captures; turn it off for a file that must match the reference's bytes.
     pub export_uids: bool,
+    /// Write the captured Dennies and Plating Agent balances as a top-level
+    /// `materials` object. On by default; turn it off for a file that must
+    /// match the reference's bytes.
+    pub export_materials: bool,
 }
 
 impl Default for ExportSettings {
@@ -36,6 +41,7 @@ impl Default for ExportSettings {
             export_disc_equip_status: true,
             export_engine_equip_status: true,
             export_uids: true,
+            export_materials: true,
         }
     }
 }
@@ -55,5 +61,7 @@ mod tests {
         // The uids are on too: they are not in the reference's file, but they are
         // what makes a record identifiable across captures.
         assert!(settings.export_uids);
+        // And so are the captured material balances.
+        assert!(settings.export_materials);
     }
 }

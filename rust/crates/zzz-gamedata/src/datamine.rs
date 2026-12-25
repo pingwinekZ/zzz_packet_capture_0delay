@@ -96,6 +96,24 @@ pub struct SyncItemData {
     pub weapons: u32,
     #[serde(rename = "deletedEquips")]
     pub deleted_equips: u32,
+    /// Repeated `{materialCount, materialId}` messages: currency and material
+    /// balances (Dennies, Plating Agents), sent when one of them changes.
+    pub materials: u32,
+    #[serde(rename = "materialCount")]
+    pub material_count: u32,
+    #[serde(rename = "materialId")]
+    pub material_id: u32,
+}
+
+/// The login bag response: repeated `{materialCount, materialId}` messages
+/// carrying every currency and material balance at once.
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+pub struct PlayerBag {
+    pub materials: u32,
+    #[serde(rename = "materialCount")]
+    pub material_count: u32,
+    #[serde(rename = "materialId")]
+    pub material_id: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
@@ -130,6 +148,10 @@ pub struct Datamine {
     pub cmd_player_sync_sc_notify: u32,
     #[serde(rename = "cmdDismantleEquipCsReq")]
     pub cmd_dismantle_equip_cs_req: u32,
+    /// The login bag response, the project's label for command 7812, which has
+    /// no name in any table. It carries the starting material balances.
+    #[serde(rename = "cmdPlayerBagScRsp")]
+    pub cmd_player_bag_sc_rsp: u32,
     /// The player's own uid message: `cmd` is the command id, `uid` the field.
     /// Read with `census` if a game update moves it.
     #[serde(rename = "playerUid")]
@@ -139,6 +161,8 @@ pub struct Datamine {
     pub sync_avatar_data: SyncAvatarData,
     #[serde(rename = "syncItemData")]
     pub sync_item_data: SyncItemData,
+    #[serde(rename = "playerBag")]
+    pub player_bag: PlayerBag,
     #[serde(rename = "equipDismantle")]
     pub equip_dismantle: EquipDismantle,
 
@@ -197,6 +221,13 @@ mod tests {
         assert_eq!(datamine.cmd_player_get_token_sc_rsp, 1290);
         assert_eq!(datamine.cmd_player_sync_sc_notify, 3283);
         assert_eq!(datamine.sync_item_data.deleted_equips, 8);
+        assert_eq!(datamine.sync_item_data.materials, 15);
+        assert_eq!(datamine.sync_item_data.material_count, 9);
+        assert_eq!(datamine.sync_item_data.material_id, 10);
+        assert_eq!(datamine.cmd_player_bag_sc_rsp, 7812);
+        assert_eq!(datamine.player_bag.materials, 5);
+        assert_eq!(datamine.player_bag.material_count, 9);
+        assert_eq!(datamine.player_bag.material_id, 10);
         assert_eq!(datamine.agent_info.weapon_uid, 11);
         assert_eq!(datamine.disc_stat.add_value, 6);
         assert_eq!(datamine.disc_info.lock, 5);

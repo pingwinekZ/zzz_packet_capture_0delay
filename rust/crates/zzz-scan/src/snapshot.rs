@@ -14,10 +14,23 @@
 //! `ItemSync` for a uid it recognises, and says so when it hits. That is how the
 //! new field number gets discovered, and it is kept intact.
 
+use std::collections::BTreeMap;
+
 use zzz_gamedata::Datamine;
 use zzz_wire::proto::{Message, Value};
 
 use crate::model::{AgentInfo, DiscInfo, WeaponInfo};
+
+/// Item id of Dennies, the game's credits.
+pub const MATERIAL_DENNIES: u32 = 10;
+/// Item id of the Molded Plating Agent (100 Drive Disc EXP).
+pub const MATERIAL_MOLDED_PLATING_AGENT: u32 = 302001;
+/// Item id of the Crystallized Plating Agent (500 Drive Disc EXP).
+pub const MATERIAL_CRYSTALLIZED_PLATING_AGENT: u32 = 302002;
+/// Item id of the Ether Plating Agent (2000 Drive Disc EXP).
+pub const MATERIAL_ETHER_PLATING_AGENT: u32 = 302003;
+/// Item id of the Hi-Fi Master Copy (used to modify w-engines).
+pub const MATERIAL_HIFI_MASTER_COPY: u32 = 103040;
 
 /// `pcap::SyncResult`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +108,9 @@ pub enum ItemChange {
     /// An agent left the inventory. In practice this does not happen — the game
     /// keeps owned agents — but the sync carries it, so it is reported.
     AgentRemoved { id: u32 },
+    /// A currency or material balance arrived, or changed after a spend or a
+    /// reward. `count` is the new total, not a delta.
+    MaterialUpdated { item_id: u32, count: u64 },
 }
 
 impl ItemChange {
@@ -142,6 +158,9 @@ pub enum ExtractEvent {
     Weapons { upserted: usize },
     /// `GetAvatarDataScRsp`.
     Avatars { upserted: usize },
+    /// `PlayerBagScRsp` (command 7812): the login bag response carrying every
+    /// currency and material balance.
+    Bag { materials: usize },
     /// The `deletedEquips` field number moved and a uid was recognised in
     /// another field of `ItemSync`. The C++ prints this line, and it is how the
     /// next game version's field number gets found, so it is kept as an event.
@@ -163,6 +182,7 @@ pub struct ExtractSummary {
     pub disc_loads: u64,
     pub weapon_loads: u64,
     pub avatar_loads: u64,
+    pub bag_loads: u64,
     /// Every fallback removal, in capture order. Bounded by how often the
     /// original's probe actually matched, which is rare.
     pub fallback_removals: Vec<(u32, u32)>,
@@ -178,6 +198,7 @@ pub struct ExtractSummary {
     pub agents_added: u64,
     pub agents_updated: u64,
     pub agents_removed: u64,
+    pub materials_updated: u64,
 }
 
 impl ExtractSummary {
@@ -197,6 +218,7 @@ impl ExtractSummary {
                 ExtractEvent::Discs { .. } => self.disc_loads += 1,
                 ExtractEvent::Weapons { .. } => self.weapon_loads += 1,
                 ExtractEvent::Avatars { .. } => self.avatar_loads += 1,
+                ExtractEvent::Bag { .. } => self.bag_loads += 1,
                 ExtractEvent::FallbackRemoval { uid, field } => {
                     self.fallback_removals.push((*uid, *field));
                 }
@@ -212,6 +234,7 @@ impl ExtractSummary {
                             ItemChange::AgentAdded { .. } => self.agents_added += 1,
                             ItemChange::AgentUpdated { .. } => self.agents_updated += 1,
                             ItemChange::AgentRemoved { .. } => self.agents_removed += 1,
+                            ItemChange::MaterialUpdated { .. } => self.materials_updated += 1,
                         }
                     }
                 }
@@ -242,6 +265,13 @@ pub struct Inventory {
     /// carries it. Absent when the capture started after the login, which is how
     /// a capture of a running game begins.
     pub player_uid: Option<u32>,
+    /// Currency and material balances by item id, as last sent by the game:
+    /// Dennies ([`MATERIAL_DENNIES`]), the three Plating Agents
+    /// ([`MATERIAL_MOLDED_PLATING_AGENT`], [`MATERIAL_CRYSTALLIZED_PLATING_AGENT`],
+    /// [`MATERIAL_ETHER_PLATING_AGENT`]) and the Hi-Fi Master Copy
+    /// ([`MATERIAL_HIFI_MASTER_COPY`]), plus any other item the login bag or sync
+    /// reports.
+    pub materials: BTreeMap<u32, u64>,
 }
 
 impl Inventory {
@@ -250,7 +280,10 @@ impl Inventory {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.discs.is_empty() && self.engines.is_empty() && self.agents.is_empty()
+        self.discs.is_empty()
+            && self.engines.is_empty()
+            && self.agents.is_empty()
+            && self.materials.is_empty()
     }
 
     /// `SyncApplier::upsertDisc`.
@@ -461,6 +494,17 @@ impl Inventory {
                         },
                     });
                 }
+            } else if field.number == datamine.sync_item_data.materials {
+                // A repeated `{materialCount, materialId}` message. Missing
+                // varints default to zero: a spent-out balance (0 Dennies, or
+                // the last Plating Agent used) is sent without the count field.
+                self.apply_material_entry(
+                    &field.value,
+                    datamine.sync_item_data.material_count,
+                    datamine.sync_item_data.material_id,
+                    &mut result,
+                    changes,
+                );
             } else if field.number == datamine.sync_item_data.deleted_equips {
                 for uid in collect_uints(&field.value) {
                     let removed = self.discs.iter().find(|disc| disc.uid == uid).cloned();
@@ -514,6 +558,67 @@ impl Inventory {
             }
         }
         result
+    }
+
+    /// Read one `{materialCount, materialId}` entry and store its balance.
+    /// Missing varints default to zero, matching the sync.
+    fn apply_material_entry(
+        &mut self,
+        value: &Value,
+        count_field: u32,
+        id_field: u32,
+        result: &mut SyncResult,
+        changes: &mut Vec<ItemChange>,
+    ) -> bool {
+        let Some(nested) = value.as_message() else {
+            return false;
+        };
+        let mut item_id = 0u32;
+        let mut count = 0u64;
+        for nested_field in &nested.fields {
+            let Value::Varint(value) = nested_field.value else {
+                continue;
+            };
+            if nested_field.number == id_field {
+                item_id = value as u32;
+            } else if nested_field.number == count_field {
+                count = value;
+            }
+        }
+        if item_id == 0 {
+            return false;
+        }
+        self.materials.insert(item_id, count);
+        result.changed = true;
+        changes.push(ItemChange::MaterialUpdated { item_id, count });
+        true
+    }
+
+    /// `PlayerBagScRsp` (command 7812): the login bag response, a repeated
+    /// `{materialCount, materialId}` field carrying every balance at once.
+    pub fn apply_player_bag(
+        &mut self,
+        message: &Message,
+        datamine: &Datamine,
+        changes: &mut Vec<ItemChange>,
+    ) -> usize {
+        let mut result = SyncResult::default();
+        let mut updated = 0;
+        for field in &message.fields {
+            if field.number != datamine.player_bag.materials {
+                continue;
+            }
+            if self.apply_material_entry(
+                &field.value,
+                datamine.player_bag.material_count,
+                datamine.player_bag.material_id,
+                &mut result,
+                changes,
+            ) {
+                updated += 1;
+            }
+        }
+        updated
     }
 
     /// `SyncApplier::applyEquipDismantle` — `DismantleEquipCsReq`.
@@ -701,6 +806,10 @@ impl Inventory {
         } else if command == datamine.cmd_get_avatar_data_sc_rsp {
             events.push(ExtractEvent::Avatars {
                 upserted: self.apply_avatar_data(message, datamine, &mut changes),
+            });
+        } else if command == datamine.cmd_player_bag_sc_rsp {
+            events.push(ExtractEvent::Bag {
+                materials: self.apply_player_bag(message, datamine, &mut changes),
             });
         }
 
@@ -1067,9 +1176,10 @@ mod tests {
     #[test]
     fn the_fallback_ignores_item_updates_whose_count_matches_a_disc_uid() {
         // 3.4: an enhancement's sync carries the spent materials as nested
-        // `{9: count, 10: item id}` messages in a field datamine does not know.
-        // Read as packed varints the count 2373 is a disc uid; the disc must
-        // survive (captured 2026-12-04: the game still listed it).
+        // `{9: count, 10: item id}` messages in item sync field 15. Read as
+        // packed varints the count 2373 is a disc uid; the disc must survive
+        // (captured 2026-12-04: the game still listed it), and the balance
+        // itself is now captured instead of skipped.
         let datamine = datamine();
         let mut inventory = Inventory::new();
         inventory.upsert_disc(DiscInfo {
@@ -1095,9 +1205,79 @@ mod tests {
         let mut events = Vec::new();
         let mut changes = Vec::new();
         let result = inventory.apply_player_sync(&message, &datamine, &mut events, &mut changes);
-        assert!(!result.changed);
-        assert_eq!(inventory.discs.len(), 1);
+        assert!(result.changed, "a material balance is a change");
+        assert_eq!(inventory.discs.len(), 1, "the disc must survive");
+        assert_eq!(inventory.materials.get(&302003), Some(&2373));
+        assert_eq!(
+            changes,
+            vec![ItemChange::MaterialUpdated {
+                item_id: 302003,
+                count: 2373,
+            }]
+        );
         assert!(events.is_empty());
+    }
+
+    #[test]
+    fn material_updates_take_the_new_total_and_default_a_missing_count_to_zero() {
+        let datamine = datamine();
+        let mut inventory = Inventory::new();
+        let entry = |count: Option<u64>, id: u64| {
+            let mut fields = Vec::new();
+            if let Some(count) = count {
+                fields.push(Field::new(9, Value::Varint(count)));
+            }
+            fields.push(Field::new(10, Value::Varint(id)));
+            Field::new(15, Value::LengthDelimited(Message { fields }.encode()))
+        };
+        let sync = |fields: Vec<Field>| Message {
+            fields: vec![Field::new(
+                datamine.sync_item_data.item_sync,
+                Value::LengthDelimited(Message { fields }.encode()),
+            )],
+        };
+
+        let message = sync(vec![
+            entry(None, 302001),
+            entry(Some(20_872_138), 10),
+            entry(Some(2373), 302003),
+        ]);
+        let mut events = Vec::new();
+        let mut changes = Vec::new();
+        let result = inventory.apply_player_sync(&message, &datamine, &mut events, &mut changes);
+        assert!(result.changed);
+        // The first entry has no count: the balance is 0, not "unchanged" or 1.
+        assert_eq!(inventory.materials.get(&302001), Some(&0));
+        assert_eq!(inventory.materials.get(&10), Some(&20_872_138));
+        assert_eq!(inventory.materials.get(&302003), Some(&2373));
+        assert_eq!(
+            changes,
+            vec![
+                ItemChange::MaterialUpdated {
+                    item_id: 302001,
+                    count: 0,
+                },
+                ItemChange::MaterialUpdated {
+                    item_id: 10,
+                    count: 20_872_138,
+                },
+                ItemChange::MaterialUpdated {
+                    item_id: 302003,
+                    count: 2373,
+                },
+            ]
+        );
+
+        // A second sync replaces the totals; it does not add to them.
+        changes.clear();
+        let message = sync(vec![entry(Some(271), 302003)]);
+        inventory.apply_player_sync(&message, &datamine, &mut events, &mut changes);
+        assert_eq!(inventory.materials.get(&302003), Some(&271));
+        assert_eq!(
+            inventory.materials.get(&10),
+            Some(&20_872_138),
+            "an item absent from a later sync keeps its last total"
+        );
     }
 
     #[test]
@@ -1320,6 +1500,78 @@ mod tests {
         assert_eq!(summary.weapon_loads, 0);
         assert_eq!(summary.avatar_loads, 0);
         assert_eq!(summary.fallback_removals, vec![(77, 99)]);
+    }
+
+    #[test]
+    fn a_login_bag_response_fills_every_starting_balance() {
+        let datamine = datamine();
+        let mut inventory = Inventory::new();
+        let entry = |count: u64, id: u64| {
+            Field::new(
+                datamine.player_bag.materials,
+                Value::LengthDelimited(
+                    Message {
+                        fields: vec![
+                            Field::new(9, Value::Varint(count)),
+                            Field::new(10, Value::Varint(id)),
+                        ],
+                    }
+                    .encode(),
+                ),
+            )
+        };
+        let message = Message {
+            fields: vec![
+                entry(12_727_276, 10),
+                entry(934, 100),
+                entry(147, 103040),
+                entry(2, 302001),
+                entry(5, 302002),
+                entry(271, 302003),
+            ],
+        };
+        let events = inventory.apply(
+            datamine.cmd_player_bag_sc_rsp as u16,
+            &message,
+            &datamine,
+        );
+        assert_eq!(
+            events,
+            vec![
+                ExtractEvent::Bag { materials: 6 },
+                ExtractEvent::Changes(vec![
+                    ItemChange::MaterialUpdated {
+                        item_id: 10,
+                        count: 12_727_276,
+                    },
+                    ItemChange::MaterialUpdated {
+                        item_id: 100,
+                        count: 934,
+                    },
+                    ItemChange::MaterialUpdated {
+                        item_id: 103040,
+                        count: 147,
+                    },
+                    ItemChange::MaterialUpdated {
+                        item_id: 302001,
+                        count: 2,
+                    },
+                    ItemChange::MaterialUpdated {
+                        item_id: 302002,
+                        count: 5,
+                    },
+                    ItemChange::MaterialUpdated {
+                        item_id: 302003,
+                        count: 271,
+                    },
+                ])
+            ]
+        );
+        assert_eq!(inventory.materials.get(&10), Some(&12_727_276));
+        assert_eq!(inventory.materials.get(&103040), Some(&147));
+        assert_eq!(inventory.materials.get(&302001), Some(&2));
+        assert_eq!(inventory.materials.get(&302002), Some(&5));
+        assert_eq!(inventory.materials.get(&302003), Some(&271));
     }
 
     #[test]

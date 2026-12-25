@@ -50,6 +50,7 @@ pub fn extraction_total(summary: &ExtractSummary) -> u64 {
         + summary.disc_loads
         + summary.weapon_loads
         + summary.avatar_loads
+        + summary.bag_loads
         + summary.discs_added
         + summary.discs_updated
         + summary.discs_removed
@@ -635,6 +636,19 @@ pub fn describe_change(
             }
         }
         ItemChange::AgentRemoved { id } => format!("- agent  {}", agent_name(*id)),
+        ItemChange::MaterialUpdated { item_id, count } => {
+            let name = match *item_id {
+                zzz_scan::MATERIAL_DENNIES => "Dennies".to_string(),
+                zzz_scan::MATERIAL_MOLDED_PLATING_AGENT => "Molded Plating Agent".to_string(),
+                zzz_scan::MATERIAL_CRYSTALLIZED_PLATING_AGENT => {
+                    "Crystallized Plating Agent".to_string()
+                }
+                zzz_scan::MATERIAL_ETHER_PLATING_AGENT => "Ether Plating Agent".to_string(),
+                zzz_scan::MATERIAL_HIFI_MASTER_COPY => "Hi-Fi Master Copy".to_string(),
+                other => format!("item {other}"),
+            };
+            format!("~ material  {name}  {count}")
+        }
     }
 }
 
@@ -756,5 +770,10 @@ mod tests {
             ..ExtractSummary::default()
         };
         assert_eq!(extraction_total(&summary), 6);
+        let with_bag = ExtractSummary {
+            bag_loads: 1,
+            ..ExtractSummary::default()
+        };
+        assert_eq!(extraction_total(&with_bag), 1);
     }
 }

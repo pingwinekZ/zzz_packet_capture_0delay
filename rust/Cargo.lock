@@ -3397,6 +3397,7 @@ name = "zzz-gui"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "raw-window-handle",
  "zzz-capture",
  "zzz-export",
  "zzz-gamedata",

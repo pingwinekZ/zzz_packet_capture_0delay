@@ -4,7 +4,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use zzz_crypto::to_zod_key;
-use zzz_scan::{rarity_key, AgentInfo, DiscInfo, Inventory, WeaponInfo};
+use zzz_scan::{
+    rarity_key, AgentInfo, DiscInfo, Inventory, WeaponInfo, MATERIAL_CRYSTALLIZED_PLATING_AGENT,
+    MATERIAL_DENNIES, MATERIAL_ETHER_PLATING_AGENT, MATERIAL_HIFI_MASTER_COPY,
+    MATERIAL_MOLDED_PLATING_AGENT,
+};
 
 use crate::json;
 use crate::names::Names;
@@ -110,6 +114,66 @@ pub struct IAgent {
     pub uid: Option<u32>,
 }
 
+/// The captured Dennies, Plating Agent and Hi-Fi Master Copy balances. Not part of the reference
+/// format: the optimizer ignores what it does not know, and this is what a
+/// later version can read to plan with the player's actual resources.
+///
+/// Each key is absent when the capture has not seen that item yet, so a live
+/// snapshot never overwrites a known balance with a made-up zero.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct IMaterials {
+    pub dennies: Option<u64>,
+    pub molded_plating_agent: Option<u64>,
+    pub crystallized_plating_agent: Option<u64>,
+    pub ether_plating_agent: Option<u64>,
+    pub hifi_master_copy: Option<u64>,
+}
+
+impl IMaterials {
+    pub fn from_inventory(inventory: &Inventory) -> Option<Self> {
+        let pick = |item_id: u32| inventory.materials.get(&item_id).copied();
+        let materials = Self {
+            dennies: pick(MATERIAL_DENNIES),
+            molded_plating_agent: pick(MATERIAL_MOLDED_PLATING_AGENT),
+            crystallized_plating_agent: pick(MATERIAL_CRYSTALLIZED_PLATING_AGENT),
+            ether_plating_agent: pick(MATERIAL_ETHER_PLATING_AGENT),
+            hifi_master_copy: pick(MATERIAL_HIFI_MASTER_COPY),
+        };
+        if materials.dennies.is_none()
+            && materials.molded_plating_agent.is_none()
+            && materials.crystallized_plating_agent.is_none()
+            && materials.ether_plating_agent.is_none()
+            && materials.hifi_master_copy.is_none()
+        {
+            None
+        } else {
+            Some(materials)
+        }
+    }
+
+    pub fn to_json(&self) -> String {
+        json::object(&[
+            ("dennies", self.dennies.map(json::number)),
+            (
+                "moldedPlatingAgent",
+                self.molded_plating_agent.map(json::number),
+            ),
+            (
+                "crystallizedPlatingAgent",
+                self.crystallized_plating_agent.map(json::number),
+            ),
+            (
+                "etherPlatingAgent",
+                self.ether_plating_agent.map(json::number),
+            ),
+            (
+                "hifiMasterCopy",
+                self.hifi_master_copy.map(json::number),
+            ),
+        ])
+    }
+}
+
 /// `Serialization::Zod::IZOD`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Izod {
@@ -124,6 +188,9 @@ pub struct Izod {
     pub characters: Option<Vec<IAgent>>,
     pub discs: Option<Vec<IDisc>>,
     pub wengines: Option<Vec<IEngine>>,
+    /// Captured Dennies, Plating Agent and Hi-Fi Master Copy balances. `None` when the materials
+    /// filter is off or the capture has seen none of them.
+    pub materials: Option<IMaterials>,
 }
 
 /// Why an export could not be produced.
@@ -214,6 +281,7 @@ impl Default for Izod {
             characters: None,
             discs: None,
             wengines: None,
+            materials: None,
         }
     }
 }
@@ -320,6 +388,11 @@ impl Izod {
             } else {
                 None
             },
+            materials: if settings.export_materials {
+                IMaterials::from_inventory(inventory)
+            } else {
+                None
+            },
         })
     }
 
@@ -379,6 +452,10 @@ impl Izod {
                 self.wengines
                     .as_ref()
                     .map(|list| json::array(&map_json(list, IEngine::to_json))),
+            ),
+            (
+                "materials",
+                self.materials.as_ref().map(IMaterials::to_json),
             ),
             // Last, so it is the first thing to look for at the end of a large
             // file rather than a key buried between the header and the lists.
@@ -680,6 +757,7 @@ mod tests {
         skills[4].level = 7; // core is exported zero-based, so this becomes 6
 
         let inventory = Inventory {
+            materials: Default::default(),
             agents: vec![AgentInfo {
                 id: 1011,
                 level: 60,
@@ -757,6 +835,7 @@ mod tests {
         // not look at the server prefix (10, 13, 15, 17 or 1-3).
         let inventory = Inventory {
             player_uid: Some(1_500_000_001),
+            materials: Default::default(),
             agents: vec![AgentInfo {
                 id: 1011,
                 level: 60,
@@ -989,6 +1068,7 @@ mod tests {
     fn the_equip_status_filters_drop_the_location_key() {
         let names = reference_names();
         let mut inventory = Inventory {
+            materials: Default::default(),
             agents: vec![AgentInfo {
                 id: 1011,
                 level: 60,

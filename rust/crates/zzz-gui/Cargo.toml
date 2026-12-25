@@ -17,6 +17,7 @@ eframe = { version = "0.36", default-features = false, features = [
     "wayland",
     "x11",
 ] }
+raw-window-handle = "0.6"
 zzz-capture = { path = "../zzz-capture" }
 zzz-export = { path = "../zzz-export" }
 zzz-gamedata = { path = "../zzz-gamedata" }

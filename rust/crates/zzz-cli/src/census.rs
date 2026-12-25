@@ -166,6 +166,34 @@ fn schemes(datamine: &Datamine) -> Vec<(u32, Node)> {
                 fields: vec![spec(datamine.player_uid.uid, "uid", Tag::Varint)],
             },
         ),
+        // The login bag response: the project's label, because command 7812 has
+        // no name in any table. It carries every starting material balance in
+        // the same `{9: count, 10: item id}` entry shape as the sync.
+        (
+            datamine.cmd_player_bag_sc_rsp,
+            Node {
+                name: "PlayerBagScRsp",
+                fields: vec![message(
+                    datamine.player_bag.materials,
+                    "materials",
+                    Node {
+                        name: "materialBagEntry",
+                        fields: vec![
+                            spec(
+                                datamine.player_bag.material_count,
+                                "materialCount",
+                                Tag::Varint,
+                            ),
+                            spec(
+                                datamine.player_bag.material_id,
+                                "materialId",
+                                Tag::Varint,
+                            ),
+                        ],
+                    },
+                )],
+            },
+        ),
         (
             datamine.cmd_get_equip_data_sc_rsp,
             Node {
@@ -215,6 +243,25 @@ fn schemes(datamine: &Datamine) -> Vec<(u32, Node)> {
                                     datamine.sync_item_data.deleted_equips,
                                     "deletedEquips",
                                     Tag::PackedUids,
+                                ),
+                                message(
+                                    datamine.sync_item_data.materials,
+                                    "materials",
+                                    Node {
+                                        name: "materialUpdate",
+                                        fields: vec![
+                                            spec(
+                                                datamine.sync_item_data.material_count,
+                                                "materialCount",
+                                                Tag::Varint,
+                                            ),
+                                            spec(
+                                                datamine.sync_item_data.material_id,
+                                                "materialId",
+                                                Tag::Varint,
+                                            ),
+                                        ],
+                                    },
                                 ),
                             ],
                         },
@@ -697,6 +744,16 @@ mod tests {
     }
 
     #[test]
+    fn the_login_bag_command_names_its_materials_field() {
+        let datamine = datamine();
+        let schemes: BTreeMap<u32, Node> = schemes(&datamine).into_iter().collect();
+        let node = &schemes[&datamine.cmd_player_bag_sc_rsp];
+        assert_eq!(node.name, "PlayerBagScRsp");
+        assert_eq!(node.fields[0].number, datamine.player_bag.materials);
+        assert_eq!(node.fields[0].name, "materials");
+    }
+
+    #[test]
     fn names_the_fields_datamine_knows_and_flags_the_rest() {
         let datamine = datamine();
         let schemes: BTreeMap<u32, Node> = schemes(&datamine).into_iter().collect();
@@ -726,14 +783,17 @@ mod tests {
         assert_eq!(shape.fields[&equips].name, Some("equips"));
         assert_eq!(shape.fields[&equips].message, 1);
 
-        // Field 15 is the 3.4 material update: unknown to datamine, and it parses
-        // as a message, which is exactly the shape that deleted a disc in #5.
+        // Field 15 is the 3.4 material update: named from datamine now, and it
+        // parses as a message, which is the shape that deleted a disc in #5
+        // before it was read explicitly.
         let materials = vec![datamine.sync_item_data.item_sync, 15];
-        assert_eq!(shape.fields[&materials].name, None);
+        assert_eq!(shape.fields[&materials].name, Some("materials"));
         assert_eq!(shape.fields[&materials].message, 1);
-        assert!(shape.unknown.contains(&materials));
+        assert!(!shape.unknown.contains(&materials));
         let ranges = &shape.fields[&vec![datamine.sync_item_data.item_sync, 15, 9]];
         assert_eq!(ranges.range(), "2373");
+        let ids = &shape.fields[&vec![datamine.sync_item_data.item_sync, 15, 10]];
+        assert_eq!(ids.range(), "302003");
 
         // A packed uid list keeps reading as packed, so the fallback still finds a
         // deletedEquips field that moved.
@@ -745,16 +805,20 @@ mod tests {
         assert_eq!(shape.fields[&deleted].message, 0);
 
         let (lines, unknown, missing) = render(&BTreeMap::from([(3283u16, shape)]));
-        // Three unknown numbers: the material update itself, and the two fields
-        // inside it — a message datamine does not know has no names for its
-        // children either.
-        assert_eq!(unknown, 3);
+        // Every number in this sync is named now, materials included.
+        assert_eq!(unknown, 0, "{lines:?}");
         // The message carries no avatar sync and no weapons, so those declared
         // fields are reported as never seen — which is what a moved field looks
         // like from the other side.
         assert!(missing >= 2, "missing was {missing}");
         assert!(
-            lines.iter().any(|line| line.contains("(unknown)")),
+            lines.iter().any(|line| line.contains("#15  materials")),
+            "{lines:?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.contains("materialId  varint x1 [302003]")),
             "{lines:?}"
         );
         assert!(

@@ -12,6 +12,7 @@
     "cmdGetAvatarDataScRsp": 3943,
     "cmdPlayerSyncScNotify": 3283,
     "cmdDismantleEquipCsReq": 5626,
+    "cmdPlayerBagScRsp": 7812,
     "playerUid": {
         "cmd": 5119,
         "uid": 15
@@ -25,7 +26,15 @@
         "itemSync": 2,
         "equips": 10,
         "weapons": 4,
-        "deletedEquips": 8
+        "deletedEquips": 8,
+        "materials": 15,
+        "materialCount": 9,
+        "materialId": 10
+    },
+    "playerBag": {
+        "materials": 5,
+        "materialCount": 9,
+        "materialId": 10
     },
     "equipDismantle": {
         "uid": 1,

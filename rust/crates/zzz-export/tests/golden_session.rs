@@ -43,9 +43,11 @@ struct Replayed {
     inventory_discs: Vec<u32>,
     inventory_engines: Vec<u32>,
     inventory_agents: Vec<u32>,
+    materials: std::collections::BTreeMap<u32, u64>,
     /// Uids removed through the bring-up fallback rather than `deletedEquips`.
     fallback_removals: Vec<(u32, u32)>,
     export: String,
+    export_with_materials: String,
 }
 
 /// Replay the fixture through the real scanner and export it.
@@ -82,16 +84,28 @@ fn replay() -> Replayed {
         &NanokaNames(&data.nanoka),
         &ExportSettings {
             export_uids: false,
+            export_materials: false,
             ..ExportSettings::default()
         },
     )
     .expect("the golden session exports");
+    let with_materials = Izod::from_inventory(
+        inventory,
+        &NanokaNames(&data.nanoka),
+        &ExportSettings {
+            export_uids: false,
+            ..ExportSettings::default()
+        },
+    )
+    .expect("the golden session exports materials");
     Replayed {
         inventory_discs: inventory.discs.iter().map(|disc| disc.uid).collect(),
         inventory_engines: inventory.engines.iter().map(|engine| engine.uid).collect(),
         inventory_agents: inventory.agents.iter().map(|agent| agent.id).collect(),
+        materials: inventory.materials.clone(),
         fallback_removals: scanner.extract().fallback_removals.clone(),
         export: zod.to_json(),
+        export_with_materials: with_materials.to_json(),
     }
 }
 
@@ -145,6 +159,18 @@ fn the_3_4_golden_session_still_exports_the_same_zod() {
         "a level-60 agent exported promotion {}; 3.4 keeps it in agentInfo field 5, not field 14 \
          (issue #4, PR #7)",
         anby["promotion"]
+    );
+
+    // The material updates that used to be skipped are captured: 2373 Ether
+    // Plating Agents and 20,872,138 Dennies in the fixture.
+    assert_eq!(replayed.materials.get(&302003), Some(&2373));
+    assert_eq!(replayed.materials.get(&10), Some(&20_872_138));
+    let with_materials: serde_json::Value =
+        serde_json::from_str(&replayed.export_with_materials).expect("valid JSON");
+    assert_eq!(
+        with_materials["materials"],
+        serde_json::json!({"dennies": 20_872_138u64, "etherPlatingAgent": 2373u64}),
+        "only the balances the fixture carries are written"
     );
 
     // And finally the whole document, which is what catches a change none of the

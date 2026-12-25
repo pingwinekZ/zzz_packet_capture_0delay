@@ -241,6 +241,9 @@ struct SelectionArgs {
     /// this for a file that must match the reference's bytes.
     #[arg(long)]
     no_uids: bool,
+    /// Omit the captured Dennies and Plating Agent balances (`materials`).
+    #[arg(long)]
+    no_materials: bool,
 }
 
 impl From<&SelectionArgs> for ExportSettings {
@@ -252,6 +255,7 @@ impl From<&SelectionArgs> for ExportSettings {
             export_disc_equip_status: !selection.no_disc_equip_status,
             export_engine_equip_status: !selection.no_engine_equip_status,
             export_uids: !selection.no_uids,
+            export_materials: !selection.no_materials,
         }
     }
 }
@@ -1305,6 +1309,7 @@ fn extraction_total(summary: &zzz_scan::ExtractSummary) -> u64 {
         + summary.disc_loads
         + summary.weapon_loads
         + summary.avatar_loads
+        + summary.bag_loads
         + summary.discs_added
         + summary.discs_updated
         + summary.discs_removed
@@ -2064,6 +2069,34 @@ fn report_inventory(data: &GameData, scanner: &Scanner<'_>, list_discs: bool) {
         worn.len()
     );
     println!("  agents:     {}", inventory.agents.len());
+    if !inventory.materials.is_empty() {
+        // The login bag carries every item the account owns, mostly upgrade
+        // fodder. Name the five balances the export writes and count the rest.
+        let named = |id: u32| -> Option<&'static str> {
+            match id {
+                zzz_scan::MATERIAL_DENNIES => Some("Dennies"),
+                zzz_scan::MATERIAL_MOLDED_PLATING_AGENT => Some("Molded Plating Agent"),
+                zzz_scan::MATERIAL_CRYSTALLIZED_PLATING_AGENT => {
+                    Some("Crystallized Plating Agent")
+                }
+                zzz_scan::MATERIAL_ETHER_PLATING_AGENT => Some("Ether Plating Agent"),
+                zzz_scan::MATERIAL_HIFI_MASTER_COPY => Some("Hi-Fi Master Copy"),
+                _ => None,
+            }
+        };
+        let mut parts: Vec<String> = Vec::new();
+        let mut others = 0usize;
+        for (id, count) in &inventory.materials {
+            match named(*id) {
+                Some(name) => parts.push(format!("{name} {count}")),
+                None => others += 1,
+            }
+        }
+        if others > 0 {
+            parts.push(format!("+{others} other items"));
+        }
+        println!("  materials:  {}", parts.join(", "));
+    }
     let names_available = !data.nanoka.characters.is_empty();
     if !names_available {
         println!("  names:      unavailable (this build carries no name cache), showing ids");

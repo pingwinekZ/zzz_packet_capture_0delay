@@ -62,8 +62,126 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "zzz-gui",
         options,
-        Box::new(|_creation| Ok(Box::new(App::new()))),
+        Box::new(|creation| {
+            apply_theme(&creation.egui_ctx);
+            #[cfg(target_os = "windows")]
+            apply_windows_titlebar(&creation);
+            Ok(Box::new(App::new()))
+        }),
     )
+}
+
+#[cfg(target_os = "windows")]
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(
+        hwnd: *mut core::ffi::c_void,
+        attribute: u32,
+        value: *const core::ffi::c_void,
+        size: u32,
+    ) -> i32;
+}
+
+/// Colours the Windows title bar with the same Mocha values as the panels.
+///
+/// The dark-mode attribute works on Windows 10. The caption, text and border
+/// colour attributes need Windows 11; on Windows 10 they fail harmlessly and
+/// the title bar keeps the standard dark colour.
+#[cfg(target_os = "windows")]
+fn apply_windows_titlebar(creation: &eframe::CreationContext<'_>) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(handle) = creation.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
+    let set = |attribute: u32, value: u32| {
+        unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                (&value as *const u32).cast(),
+                std::mem::size_of::<u32>() as u32,
+            );
+        }
+    };
+    // COLORREF is 0x00BBGGRR.
+    let colorref = |r: u32, g: u32, b: u32| r | (g << 8) | (b << 16);
+    set(20, 1); // DWMWA_USE_IMMERSIVE_DARK_MODE
+    set(35, colorref(0x1E, 0x1E, 0x2E)); // DWMWA_CAPTION_COLOR: base
+    set(36, colorref(0xCD, 0xD6, 0xF4)); // DWMWA_TEXT_COLOR: text
+    set(34, colorref(0x31, 0x32, 0x44)); // DWMWA_BORDER_COLOR: surface0
+}
+
+/// Applies the Catppuccin Mocha palette as a dark theme.
+///
+/// Colours are the published Mocha hex values; egui's default dark palette is
+/// replaced so every panel, button, selection and accent uses the same scheme.
+fn apply_theme(ctx: &egui::Context) {
+    use egui::{Color32, Stroke};
+
+    const BASE: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x2E);
+    const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
+    const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1B);
+    const SURFACE0: Color32 = Color32::from_rgb(0x31, 0x32, 0x44);
+    const SURFACE1: Color32 = Color32::from_rgb(0x45, 0x47, 0x5A);
+    const SURFACE2: Color32 = Color32::from_rgb(0x58, 0x5B, 0x70);
+    const OVERLAY0: Color32 = Color32::from_rgb(0x6C, 0x70, 0x86);
+    const TEXT: Color32 = Color32::from_rgb(0xCD, 0xD6, 0xF4);
+    const SUBTEXT0: Color32 = Color32::from_rgb(0xA6, 0xAD, 0xC8);
+    const ROSEWATER: Color32 = Color32::from_rgb(0xF5, 0xE0, 0xDC);
+    const BLUE: Color32 = Color32::from_rgb(0x89, 0xB4, 0xFA);
+    const SAPPHIRE: Color32 = Color32::from_rgb(0x74, 0xC7, 0xEC);
+    const LAVENDER: Color32 = Color32::from_rgb(0xB4, 0xBE, 0xFE);
+    const YELLOW: Color32 = Color32::from_rgb(0xF9, 0xE2, 0xAF);
+    const RED: Color32 = Color32::from_rgb(0xF3, 0x8B, 0xA8);
+
+    let mut visuals = egui::Visuals::dark();
+    visuals.override_text_color = Some(TEXT);
+    visuals.panel_fill = BASE;
+    visuals.window_fill = MANTLE;
+    visuals.extreme_bg_color = CRUST;
+    visuals.faint_bg_color = SURFACE0;
+    visuals.code_bg_color = CRUST;
+    visuals.window_stroke = Stroke::new(1.0, SURFACE0);
+    visuals.hyperlink_color = SAPPHIRE;
+    visuals.warn_fg_color = YELLOW;
+    visuals.error_fg_color = RED;
+    visuals.text_cursor.stroke = Stroke::new(2.0, ROSEWATER);
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x89, 0xB4, 0xFA, 80);
+    visuals.selection.stroke = Stroke::new(1.0, BLUE);
+
+    let widgets = &mut visuals.widgets;
+    widgets.noninteractive.bg_fill = BASE;
+    widgets.noninteractive.weak_bg_fill = BASE;
+    widgets.noninteractive.bg_stroke = Stroke::new(1.0, SURFACE0);
+    widgets.noninteractive.fg_stroke = Stroke::new(1.0, SUBTEXT0);
+
+    widgets.inactive.bg_fill = SURFACE0;
+    widgets.inactive.weak_bg_fill = SURFACE0;
+    widgets.inactive.bg_stroke = Stroke::new(1.0, SURFACE1);
+    widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+
+    widgets.hovered.bg_fill = SURFACE1;
+    widgets.hovered.weak_bg_fill = SURFACE1;
+    widgets.hovered.bg_stroke = Stroke::new(1.0, SURFACE2);
+    widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+
+    widgets.active.bg_fill = SURFACE2;
+    widgets.active.weak_bg_fill = SURFACE2;
+    widgets.active.bg_stroke = Stroke::new(1.0, LAVENDER);
+    widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+
+    widgets.open.bg_fill = SURFACE1;
+    widgets.open.weak_bg_fill = SURFACE1;
+    widgets.open.bg_stroke = Stroke::new(1.0, OVERLAY0);
+    widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+
+    ctx.set_theme(egui::Theme::Dark);
+    ctx.set_visuals(visuals);
 }
 
 /// One session's worth of worker state: the capture thread and the server it
@@ -781,6 +899,7 @@ impl App {
         // On by default: a uid is what makes a record identifiable across two
         // captures. Unticking it gives the reference's bytes.
         ui.checkbox(&mut self.settings.export_uids, "UIDs");
+        ui.checkbox(&mut self.settings.export_materials, "Materials");
         ui.checkbox(
             &mut self.settings.export_disc_equip_status,
             "Disc equip status",
