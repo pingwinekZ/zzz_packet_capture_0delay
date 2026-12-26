@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use zzz_gamedata::Datamine;
 use zzz_wire::proto::{Message, Value};
 
-use crate::model::{AgentInfo, DiscInfo, WeaponInfo};
+use crate::model::{AgentInfo, DiscInfo, DressedEquip, WeaponInfo};
 
 /// Item id of Dennies, the game's credits.
 pub const MATERIAL_DENNIES: u32 = 10;
@@ -66,12 +66,22 @@ pub enum ItemChange {
         level: u32,
         rarity: u32,
     },
-    /// A disc's record changed: levelled up, or re-rolled its stats.
+    /// A disc's record changed: levelled up, locked, or re-rolled its stats.
     DiscUpdated {
         uid: u32,
         id: u32,
         level: u32,
         rarity: u32,
+        /// The level before this update, for "levelled up from … to …" lines.
+        previous_level: u32,
+        /// The padlock state after this update.
+        lock: bool,
+        /// The discard-mark state after this update.
+        trash: bool,
+        /// The padlock state before this update.
+        previous_lock: bool,
+        /// The discard-mark state before this update.
+        previous_trash: bool,
     },
     /// A disc left the inventory: dismantled, consumed, or traded in.
     DiscRemoved { uid: u32, id: u32 },
@@ -88,6 +98,10 @@ pub enum ItemChange {
         id: u32,
         level: u32,
         phase: u32,
+        /// The level before this update.
+        previous_level: u32,
+        /// The phase before this update.
+        previous_phase: u32,
     },
     /// A w-engine left the inventory.
     EngineRemoved { uid: u32, id: u32 },
@@ -97,13 +111,21 @@ pub enum ItemChange {
         level: u32,
         weapon_uid: u32,
     },
-    /// An agent's record changed — level, mindscape, or the w-engine they wear.
+    /// An agent's record changed — level, mindscape, their w-engine, or their
+    /// discs. The previous loadout is carried so the log can say what they
+    /// swapped rather than printing the old and new disc records separately.
     AgentUpdated {
         id: u32,
         level: u32,
+        /// The level before this change.
+        previous_level: u32,
         /// The engine they wore before this change, if they wore one.
         previous_weapon_uid: u32,
         weapon_uid: u32,
+        /// The discs they wore before this change, by slot.
+        previous_dressed_equips: Vec<DressedEquip>,
+        /// The discs they wear after this change, by slot.
+        dressed_equips: Vec<DressedEquip>,
     },
     /// An agent left the inventory. In practice this does not happen — the game
     /// keeps owned agents — but the sync carries it, so it is reported.
@@ -406,24 +428,19 @@ impl Inventory {
             if field.number == datamine.sync_avatar_data.avatars {
                 if let Some(nested) = field.value.as_message() {
                     let agent = AgentInfo::from_message(&nested, datamine);
-                    let (changed, kind, previous) = self.upsert_agent(agent.clone());
+                    let previous = self
+                        .agents
+                        .iter()
+                        .find(|held| held.id == agent.id)
+                        .cloned();
+                    let (changed, kind, _) = self.upsert_agent(agent.clone());
                     if changed {
                         result.changed = true;
                         result.upserts += 1;
                     }
-                    changes.push(match kind {
-                        Upsert::Added => ItemChange::AgentAdded {
-                            id: agent.id,
-                            level: agent.level,
-                            weapon_uid: agent.weapon_uid,
-                        },
-                        Upsert::Updated => ItemChange::AgentUpdated {
-                            id: agent.id,
-                            level: agent.level,
-                            previous_weapon_uid: previous,
-                            weapon_uid: agent.weapon_uid,
-                        },
-                    });
+                    if let Some(change) = agent_change(previous.as_ref(), &agent, kind) {
+                        changes.push(change);
+                    }
                 }
             } else if field.number == datamine.sync_avatar_data.dels {
                 for id in collect_uints(&field.value) {
@@ -451,48 +468,36 @@ impl Inventory {
             if field.number == datamine.sync_item_data.equips {
                 if let Some(nested) = field.value.as_message() {
                     let disc = DiscInfo::from_message(&nested, datamine);
+                    let previous = self
+                        .discs
+                        .iter()
+                        .find(|held| held.uid == disc.uid)
+                        .cloned();
                     let (changed, kind) = self.upsert_disc(disc.clone());
                     if changed {
                         result.changed = true;
                         result.upserts += 1;
                     }
-                    changes.push(match kind {
-                        Upsert::Added => ItemChange::DiscAdded {
-                            uid: disc.uid,
-                            id: disc.id,
-                            level: disc.level,
-                            rarity: disc.rarity(),
-                        },
-                        Upsert::Updated => ItemChange::DiscUpdated {
-                            uid: disc.uid,
-                            id: disc.id,
-                            level: disc.level,
-                            rarity: disc.rarity(),
-                        },
-                    });
+                    if let Some(change) = disc_change(previous.as_ref(), &disc, kind) {
+                        changes.push(change);
+                    }
                 }
             } else if field.number == datamine.sync_item_data.weapons {
                 if let Some(nested) = field.value.as_message() {
                     let engine = WeaponInfo::from_message(&nested, datamine);
+                    let previous = self
+                        .engines
+                        .iter()
+                        .find(|held| held.uid == engine.uid)
+                        .cloned();
                     let (changed, kind) = self.upsert_engine(engine.clone());
                     if changed {
                         result.changed = true;
                         result.upserts += 1;
                     }
-                    changes.push(match kind {
-                        Upsert::Added => ItemChange::EngineAdded {
-                            uid: engine.uid,
-                            id: engine.id,
-                            level: engine.level,
-                            phase: engine.phase,
-                        },
-                        Upsert::Updated => ItemChange::EngineUpdated {
-                            uid: engine.uid,
-                            id: engine.id,
-                            level: engine.level,
-                            phase: engine.phase,
-                        },
-                    });
+                    if let Some(change) = engine_change(previous.as_ref(), &engine, kind) {
+                        changes.push(change);
+                    }
                 }
             } else if field.number == datamine.sync_item_data.materials {
                 // A repeated `{materialCount, materialId}` message. Missing
@@ -681,21 +686,15 @@ impl Inventory {
             }
             if let Some(nested) = field.value.as_message() {
                 let disc = DiscInfo::from_message(&nested, datamine);
+                let previous = self
+                    .discs
+                    .iter()
+                    .find(|held| held.uid == disc.uid)
+                    .cloned();
                 let (_, kind) = self.upsert_disc(disc.clone());
-                changes.push(match kind {
-                    Upsert::Added => ItemChange::DiscAdded {
-                        uid: disc.uid,
-                        id: disc.id,
-                        level: disc.level,
-                        rarity: disc.rarity(),
-                    },
-                    Upsert::Updated => ItemChange::DiscUpdated {
-                        uid: disc.uid,
-                        id: disc.id,
-                        level: disc.level,
-                        rarity: disc.rarity(),
-                    },
-                });
+                if let Some(change) = disc_change(previous.as_ref(), &disc, kind) {
+                    changes.push(change);
+                }
                 upserted += 1;
             }
         }
@@ -716,21 +715,15 @@ impl Inventory {
             }
             if let Some(nested) = field.value.as_message() {
                 let engine = WeaponInfo::from_message(&nested, datamine);
+                let previous = self
+                    .engines
+                    .iter()
+                    .find(|held| held.uid == engine.uid)
+                    .cloned();
                 let (_, kind) = self.upsert_engine(engine.clone());
-                changes.push(match kind {
-                    Upsert::Added => ItemChange::EngineAdded {
-                        uid: engine.uid,
-                        id: engine.id,
-                        level: engine.level,
-                        phase: engine.phase,
-                    },
-                    Upsert::Updated => ItemChange::EngineUpdated {
-                        uid: engine.uid,
-                        id: engine.id,
-                        level: engine.level,
-                        phase: engine.phase,
-                    },
-                });
+                if let Some(change) = engine_change(previous.as_ref(), &engine, kind) {
+                    changes.push(change);
+                }
                 upserted += 1;
             }
         }
@@ -751,20 +744,15 @@ impl Inventory {
             }
             if let Some(nested) = field.value.as_message() {
                 let agent = AgentInfo::from_message(&nested, datamine);
-                let (_, kind, previous) = self.upsert_agent(agent.clone());
-                changes.push(match kind {
-                    Upsert::Added => ItemChange::AgentAdded {
-                        id: agent.id,
-                        level: agent.level,
-                        weapon_uid: agent.weapon_uid,
-                    },
-                    Upsert::Updated => ItemChange::AgentUpdated {
-                        id: agent.id,
-                        level: agent.level,
-                        previous_weapon_uid: previous,
-                        weapon_uid: agent.weapon_uid,
-                    },
-                });
+                let previous = self
+                    .agents
+                    .iter()
+                    .find(|held| held.id == agent.id)
+                    .cloned();
+                let (_, kind, _) = self.upsert_agent(agent.clone());
+                if let Some(change) = agent_change(previous.as_ref(), &agent, kind) {
+                    changes.push(change);
+                }
                 upserted += 1;
             }
         }
@@ -818,6 +806,107 @@ impl Inventory {
         // display off this event's presence.
         events.push(ExtractEvent::Changes(changes));
         events
+    }
+}
+
+/// The change to report for a disc upsert, if it is real.
+///
+/// An upsert still reports "changed" for the inventory's sake, but the game
+/// echoes unchanged disc records along with a player sync (for example the two
+/// discs involved in an equip swap). Logging those as disc updates hides the
+/// swap itself, so a record identical to the one already held produces nothing.
+fn disc_change(
+    previous: Option<&DiscInfo>,
+    disc: &DiscInfo,
+    kind: Upsert,
+) -> Option<ItemChange> {
+    match kind {
+        Upsert::Added => Some(ItemChange::DiscAdded {
+            uid: disc.uid,
+            id: disc.id,
+            level: disc.level,
+            rarity: disc.rarity(),
+        }),
+        Upsert::Updated => {
+            let previous = previous?;
+            if previous == disc {
+                return None;
+            }
+            Some(ItemChange::DiscUpdated {
+                uid: disc.uid,
+                id: disc.id,
+                level: disc.level,
+                rarity: disc.rarity(),
+                previous_level: previous.level,
+                lock: disc.lock,
+                trash: disc.trash,
+                previous_lock: previous.lock,
+                previous_trash: previous.trash,
+            })
+        }
+    }
+}
+
+/// The change to report for a w-engine upsert, if it is real. An identical
+/// echo (the game sends the equipped engine again when it is moved) is skipped
+/// for the same reason as [`disc_change`].
+fn engine_change(
+    previous: Option<&WeaponInfo>,
+    engine: &WeaponInfo,
+    kind: Upsert,
+) -> Option<ItemChange> {
+    match kind {
+        Upsert::Added => Some(ItemChange::EngineAdded {
+            uid: engine.uid,
+            id: engine.id,
+            level: engine.level,
+            phase: engine.phase,
+        }),
+        Upsert::Updated => {
+            let previous = previous?;
+            if previous == engine {
+                return None;
+            }
+            Some(ItemChange::EngineUpdated {
+                uid: engine.uid,
+                id: engine.id,
+                level: engine.level,
+                phase: engine.phase,
+                previous_level: previous.level,
+                previous_phase: previous.phase,
+            })
+        }
+    }
+}
+
+/// The change to report for an agent upsert, carrying the previous loadout so
+/// the log can describe disc and w-engine swaps in one line.
+fn agent_change(
+    previous: Option<&AgentInfo>,
+    agent: &AgentInfo,
+    kind: Upsert,
+) -> Option<ItemChange> {
+    match kind {
+        Upsert::Added => Some(ItemChange::AgentAdded {
+            id: agent.id,
+            level: agent.level,
+            weapon_uid: agent.weapon_uid,
+        }),
+        Upsert::Updated => {
+            let previous = previous?;
+            if previous == agent {
+                return None;
+            }
+            Some(ItemChange::AgentUpdated {
+                id: agent.id,
+                level: agent.level,
+                previous_level: previous.level,
+                previous_weapon_uid: previous.weapon_uid,
+                weapon_uid: agent.weapon_uid,
+                previous_dressed_equips: previous.dressed_equips.clone(),
+                dressed_equips: agent.dressed_equips.clone(),
+            })
+        }
     }
 }
 
@@ -918,6 +1007,27 @@ mod tests {
             ],
         }
         .encode()
+    }
+
+    fn agent_with_equips(id: u64, level: u64, equips: &[(u64, u64)]) -> Vec<u8> {
+        let datamine = datamine();
+        let mut fields = vec![
+            Field::new(datamine.agent_info.id, Value::Varint(id)),
+            Field::new(datamine.agent_info.level, Value::Varint(level)),
+        ];
+        for &(uid, slot) in equips {
+            let nested = Message {
+                fields: vec![
+                    Field::new(datamine.agent_equip.uid, Value::Varint(uid)),
+                    Field::new(datamine.agent_equip.slot, Value::Varint(slot)),
+                ],
+            };
+            fields.push(Field::new(
+                datamine.agent_info.dressed_equips,
+                Value::LengthDelimited(nested.encode()),
+            ));
+        }
+        Message { fields }.encode()
     }
 
     /// `PlayerSyncScNotify` with both submessages present.
@@ -1063,6 +1173,58 @@ mod tests {
         assert_eq!(inventory.agents.len(), 1);
         assert_eq!(inventory.agents[0].id, 1581);
         assert_eq!(inventory.agents[0].level, 60);
+    }
+
+    #[test]
+    fn a_disc_swap_is_one_loadout_change_not_two_phantom_disc_updates() {
+        let datamine = datamine();
+        let mut inventory = Inventory::new();
+        inventory.upsert_disc(DiscInfo {
+            uid: 18879,
+            id: 33742,
+            level: 3,
+            ..DiscInfo::default()
+        });
+        inventory.upsert_disc(DiscInfo {
+            uid: 13808,
+            id: 33742,
+            level: 15,
+            ..DiscInfo::default()
+        });
+        inventory.upsert_agent(AgentInfo {
+            id: 1661,
+            level: 60,
+            dressed_equips: vec![DressedEquip { uid: 18879, slot: 2 }],
+            ..AgentInfo::default()
+        });
+
+        // Swapping a disc sends the agent's new loadout plus the two disc
+        // records involved. The discs themselves did not change, so only the
+        // agent update is a real change.
+        let message = player_sync(
+            &[disc(18879, 33742, 3), disc(13808, 33742, 15)],
+            &[],
+            &[],
+            &[agent_with_equips(1661, 60, &[(13808, 2)])],
+            &[],
+        );
+        let mut events = Vec::new();
+        let mut changes = Vec::new();
+        inventory.apply_player_sync(&message, &datamine, &mut events, &mut changes);
+
+        assert_eq!(
+            changes,
+            vec![ItemChange::AgentUpdated {
+                id: 1661,
+                level: 60,
+                previous_level: 60,
+                previous_weapon_uid: 0,
+                weapon_uid: 0,
+                previous_dressed_equips: vec![DressedEquip { uid: 18879, slot: 2 }],
+                dressed_equips: vec![DressedEquip { uid: 13808, slot: 2 }],
+            }],
+            "the swapped discs must not also be logged as disc updates"
+        );
     }
 
     #[test]

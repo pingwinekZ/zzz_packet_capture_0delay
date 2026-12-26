@@ -536,6 +536,104 @@ fn disc_name(id: u32, names: &NanokaNames<'_>) -> String {
         .unwrap_or_else(|| format!("disc {id}"))
 }
 
+/// A disc from its own record: set and slot, then level and rarity.
+fn disc_label(id: u32, level: u32, rarity: u32, names: &NanokaNames<'_>) -> String {
+    format!("{} (Lv{level} R{rarity})", disc_name(id, names))
+}
+
+/// A disc looked up by uid in the extracted inventory. Used for swap lines,
+/// where the agent change only carries the uids of the discs it wore before
+/// and after.
+fn disc_label_by_uid(
+    uid: u32,
+    slot: u32,
+    names: &NanokaNames<'_>,
+    inventory: Option<&zzz_scan::Inventory>,
+) -> String {
+    match inventory.and_then(|inventory| inventory.discs.iter().find(|disc| disc.uid == uid)) {
+        Some(disc) => disc_label(disc.id, disc.level, disc.rarity(), names),
+        None => format!("disc {uid} (slot {slot})"),
+    }
+}
+
+/// The disc uid a slot held, treating uid 0 as an empty slot.
+fn dressed_uid(equips: &[zzz_scan::DressedEquip], slot: u32) -> Option<u32> {
+    equips
+        .iter()
+        .find(|equip| equip.slot == slot && equip.uid != 0)
+        .map(|equip| equip.uid)
+}
+
+/// Human phrases for the disc slots that changed between two agent loadouts.
+fn disc_loadout_clauses(
+    previous: &[zzz_scan::DressedEquip],
+    current: &[zzz_scan::DressedEquip],
+    names: &NanokaNames<'_>,
+    inventory: Option<&zzz_scan::Inventory>,
+) -> Vec<String> {
+    let mut slots: Vec<u32> = previous
+        .iter()
+        .chain(current.iter())
+        .map(|equip| equip.slot)
+        .collect();
+    slots.sort_unstable();
+    slots.dedup();
+
+    let mut clauses = Vec::new();
+    for slot in slots {
+        let old = dressed_uid(previous, slot);
+        let new = dressed_uid(current, slot);
+        if old == new {
+            continue;
+        }
+        match (old, new) {
+            (Some(old), Some(new)) => {
+                let old_label = disc_label_by_uid(old, slot, names, inventory);
+                let new_label = disc_label_by_uid(new, slot, names, inventory);
+                // Two discs can share set, slot, level and rarity. Keep the uids
+                // in that case so the line still identifies the exact pair.
+                if old_label == new_label {
+                    clauses.push(format!(
+                        "swapped {old_label} (uid {old}) for {new_label} (uid {new})"
+                    ));
+                } else {
+                    clauses.push(format!("swapped {old_label} for {new_label}"));
+                }
+            }
+            (Some(old), None) => clauses.push(format!(
+                "unequipped {}",
+                disc_label_by_uid(old, slot, names, inventory)
+            )),
+            (None, Some(new)) => clauses.push(format!(
+                "equipped {}",
+                disc_label_by_uid(new, slot, names, inventory)
+            )),
+            (None, None) => {}
+        }
+    }
+    clauses
+}
+
+fn join_clauses(clauses: &[String]) -> String {
+    match clauses {
+        [] => String::new(),
+        [only] => only.clone(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
+
+fn format_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// One human-readable line per change. This is the console's vocabulary; the
 /// GUI shows the same text so the two cannot disagree about what happened.
 pub fn describe_change(
@@ -556,20 +654,53 @@ pub fn describe_change(
             level,
             rarity,
         } => format!(
-            "+ disc  {}  Lv{level} R{rarity}  (uid {uid})",
-            disc_name(*id, names)
+            "New disc: {} (uid {uid})",
+            disc_label(*id, *level, *rarity, names)
         ),
         ItemChange::DiscUpdated {
             uid,
             id,
             level,
             rarity,
-        } => format!(
-            "~ disc  {}  Lv{level} R{rarity}  (uid {uid})",
-            disc_name(*id, names)
-        ),
+            previous_level,
+            lock,
+            trash,
+            previous_lock,
+            previous_trash,
+        } => {
+            let name = disc_name(*id, names);
+            let mut notes = Vec::new();
+            if level != previous_level {
+                if level > previous_level {
+                    notes.push(format!("levelled up from Lv{previous_level} to Lv{level}"));
+                } else {
+                    notes.push(format!("level changed from Lv{previous_level} to Lv{level}"));
+                }
+            }
+            if lock != previous_lock {
+                notes.push(if *lock { "locked" } else { "unlocked" }.to_string());
+            }
+            if trash != previous_trash {
+                notes.push(
+                    if *trash {
+                        "marked as trash"
+                    } else {
+                        "removed from trash"
+                    }
+                    .to_string(),
+                );
+            }
+            if notes.is_empty() {
+                format!("Disc {name} updated (Lv{level} R{rarity}, uid {uid})")
+            } else {
+                format!(
+                    "Disc {name}: {} (R{rarity}, uid {uid})",
+                    notes.join(", ")
+                )
+            }
+        }
         ItemChange::DiscRemoved { uid, id } => {
-            format!("- disc  {}  (uid {uid})", disc_name(*id, names))
+            format!("Disc removed: {} (uid {uid})", disc_name(*id, names))
         }
         ItemChange::EngineAdded {
             uid,
@@ -577,7 +708,7 @@ pub fn describe_change(
             level,
             phase,
         } => format!(
-            "+ w-engine  {}  Lv{level} P{phase}  (uid {uid})",
+            "New w-engine: {} (Lv{level} P{phase}, uid {uid})",
             names.weapon_name(*id).unwrap_or("?")
         ),
         ItemChange::EngineUpdated {
@@ -585,12 +716,29 @@ pub fn describe_change(
             id,
             level,
             phase,
-        } => format!(
-            "~ w-engine  {}  Lv{level} P{phase}  (uid {uid})",
-            names.weapon_name(*id).unwrap_or("?")
-        ),
+            previous_level,
+            previous_phase,
+        } => {
+            let name = names.weapon_name(*id).unwrap_or("?");
+            let mut notes = Vec::new();
+            if level != previous_level {
+                if level > previous_level {
+                    notes.push(format!("levelled up from Lv{previous_level} to Lv{level}"));
+                } else {
+                    notes.push(format!("level changed from Lv{previous_level} to Lv{level}"));
+                }
+            }
+            if phase != previous_phase {
+                notes.push(format!("phase changed from P{previous_phase} to P{phase}"));
+            }
+            if notes.is_empty() {
+                format!("W-engine {name} updated (Lv{level} P{phase}, uid {uid})")
+            } else {
+                format!("W-engine {name}: {} (uid {uid})", notes.join(", "))
+            }
+        }
         ItemChange::EngineRemoved { uid, id } => format!(
-            "- w-engine  {}  (uid {uid})",
+            "W-engine removed: {} (uid {uid})",
             names.weapon_name(*id).unwrap_or("?")
         ),
         ItemChange::AgentAdded {
@@ -598,44 +746,64 @@ pub fn describe_change(
             level,
             weapon_uid,
         } => format!(
-            "+ agent  {}  Lv{level}{}",
+            "New agent: {} (Lv{level}){}",
             agent_name(*id),
             if *weapon_uid == 0 {
                 String::new()
             } else {
-                format!("  equips {}", engine_name(inventory, *weapon_uid, names))
+                format!(", equipping {}", engine_name(inventory, *weapon_uid, names))
             }
         ),
         ItemChange::AgentUpdated {
             id,
             level,
+            previous_level,
             previous_weapon_uid,
             weapon_uid,
+            previous_dressed_equips,
+            dressed_equips,
         } => {
-            if *previous_weapon_uid == *weapon_uid {
-                format!("~ agent  {}  Lv{level}", agent_name(*id))
-            } else if *weapon_uid == 0 {
-                format!(
-                    "~ agent  {}  unequips {}",
-                    agent_name(*id),
-                    engine_name(inventory, *previous_weapon_uid, names)
-                )
-            } else if *previous_weapon_uid == 0 {
-                format!(
-                    "~ agent  {}  equips {}",
-                    agent_name(*id),
-                    engine_name(inventory, *weapon_uid, names)
-                )
+            let name = agent_name(*id);
+            let mut clauses = Vec::new();
+            if previous_weapon_uid != weapon_uid {
+                if *weapon_uid == 0 {
+                    clauses.push(format!(
+                        "unequipped {}",
+                        engine_name(inventory, *previous_weapon_uid, names)
+                    ));
+                } else if *previous_weapon_uid == 0 {
+                    clauses.push(format!(
+                        "equipped {}",
+                        engine_name(inventory, *weapon_uid, names)
+                    ));
+                } else {
+                    clauses.push(format!(
+                        "swapped {} for {}",
+                        engine_name(inventory, *previous_weapon_uid, names),
+                        engine_name(inventory, *weapon_uid, names)
+                    ));
+                }
+            }
+            clauses.extend(disc_loadout_clauses(
+                previous_dressed_equips,
+                dressed_equips,
+                names,
+                inventory,
+            ));
+            if level != previous_level {
+                if level > previous_level {
+                    clauses.push(format!("reached Lv{level}"));
+                } else {
+                    clauses.push(format!("changed to Lv{level}"));
+                }
+            }
+            if clauses.is_empty() {
+                format!("{name} updated (Lv{level})")
             } else {
-                format!(
-                    "~ agent  {}  swaps {} for {}",
-                    agent_name(*id),
-                    engine_name(inventory, *previous_weapon_uid, names),
-                    engine_name(inventory, *weapon_uid, names)
-                )
+                format!("{name} {}", join_clauses(&clauses))
             }
         }
-        ItemChange::AgentRemoved { id } => format!("- agent  {}", agent_name(*id)),
+        ItemChange::AgentRemoved { id } => format!("Agent removed: {}", agent_name(*id)),
         ItemChange::MaterialUpdated { item_id, count } => {
             let name = match *item_id {
                 zzz_scan::MATERIAL_DENNIES => "Dennies".to_string(),
@@ -647,7 +815,7 @@ pub fn describe_change(
                 zzz_scan::MATERIAL_HIFI_MASTER_COPY => "Hi-Fi Master Copy".to_string(),
                 other => format!("item {other}"),
             };
-            format!("~ material  {name}  {count}")
+            format!("{name}: {}", format_count(*count))
         }
     }
 }
@@ -713,6 +881,53 @@ impl ChangeLog {
 mod tests {
     use super::*;
     use zzz_scan::ItemChange;
+
+    #[test]
+    fn a_disc_swap_reads_as_one_sentence() {
+        let data = zzz_gamedata::GameData::load().expect("the embedded data loads");
+        let names = NanokaNames(&data.nanoka);
+        let mut inventory = zzz_scan::Inventory::new();
+        inventory.upsert_disc(zzz_scan::DiscInfo {
+            uid: 13808,
+            id: 33742,
+            level: 15,
+            ..zzz_scan::DiscInfo::default()
+        });
+        inventory.upsert_disc(zzz_scan::DiscInfo {
+            uid: 18879,
+            id: 33742,
+            level: 3,
+            ..zzz_scan::DiscInfo::default()
+        });
+        let change = ItemChange::AgentUpdated {
+            id: 1661,
+            level: 60,
+            previous_level: 60,
+            previous_weapon_uid: 0,
+            weapon_uid: 0,
+            previous_dressed_equips: vec![zzz_scan::DressedEquip { uid: 18879, slot: 2 }],
+            dressed_equips: vec![zzz_scan::DressedEquip { uid: 13808, slot: 2 }],
+        };
+        assert_eq!(
+            describe_change(&change, &names, Some(&inventory)),
+            "Robin swapped Bunny in Wonderland slot 2 (Lv3 R5) for Bunny in Wonderland slot 2 \
+             (Lv15 R5)"
+        );
+    }
+
+    #[test]
+    fn material_balances_are_easy_to_read() {
+        let data = zzz_gamedata::GameData::load().expect("the embedded data loads");
+        let names = NanokaNames(&data.nanoka);
+        let change = ItemChange::MaterialUpdated {
+            item_id: zzz_scan::MATERIAL_DENNIES,
+            count: 20_872_138,
+        };
+        assert_eq!(
+            describe_change(&change, &names, None),
+            "Dennies: 20,872,138"
+        );
+    }
 
     #[test]
     fn the_change_log_is_a_ring_buffer_with_sequence_numbers() {

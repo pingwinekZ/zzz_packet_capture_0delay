@@ -116,28 +116,39 @@ fn apply_windows_titlebar(creation: &eframe::CreationContext<'_>) {
     set(34, colorref(0x31, 0x32, 0x44)); // DWMWA_BORDER_COLOR: surface0
 }
 
+/// The Catppuccin Mocha palette, shared by the theme and the widgets that
+/// need an accent colour.
+mod palette {
+    use eframe::egui::Color32;
+
+    pub const BASE: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x2E);
+    pub const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
+    pub const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1B);
+    pub const SURFACE0: Color32 = Color32::from_rgb(0x31, 0x32, 0x44);
+    pub const SURFACE1: Color32 = Color32::from_rgb(0x45, 0x47, 0x5A);
+    pub const SURFACE2: Color32 = Color32::from_rgb(0x58, 0x5B, 0x70);
+    pub const OVERLAY0: Color32 = Color32::from_rgb(0x6C, 0x70, 0x86);
+    pub const SUBTEXT0: Color32 = Color32::from_rgb(0xA6, 0xAD, 0xC8);
+    pub const SUBTEXT1: Color32 = Color32::from_rgb(0xBA, 0xC2, 0xDE);
+    pub const TEXT: Color32 = Color32::from_rgb(0xCD, 0xD6, 0xF4);
+    pub const ROSEWATER: Color32 = Color32::from_rgb(0xF5, 0xE0, 0xDC);
+    pub const BLUE: Color32 = Color32::from_rgb(0x89, 0xB4, 0xFA);
+    pub const SAPPHIRE: Color32 = Color32::from_rgb(0x74, 0xC7, 0xEC);
+    pub const LAVENDER: Color32 = Color32::from_rgb(0xB4, 0xBE, 0xFE);
+    pub const MAUVE: Color32 = Color32::from_rgb(0xCB, 0xA6, 0xF7);
+    pub const GREEN: Color32 = Color32::from_rgb(0xA6, 0xE3, 0xA1);
+    pub const YELLOW: Color32 = Color32::from_rgb(0xF9, 0xE2, 0xAF);
+    pub const RED: Color32 = Color32::from_rgb(0xF3, 0x8B, 0xA8);
+}
+
+use palette::*;
+
 /// Applies the Catppuccin Mocha palette as a dark theme.
 ///
 /// Colours are the published Mocha hex values; egui's default dark palette is
 /// replaced so every panel, button, selection and accent uses the same scheme.
 fn apply_theme(ctx: &egui::Context) {
-    use egui::{Color32, Stroke};
-
-    const BASE: Color32 = Color32::from_rgb(0x1E, 0x1E, 0x2E);
-    const MANTLE: Color32 = Color32::from_rgb(0x18, 0x18, 0x25);
-    const CRUST: Color32 = Color32::from_rgb(0x11, 0x11, 0x1B);
-    const SURFACE0: Color32 = Color32::from_rgb(0x31, 0x32, 0x44);
-    const SURFACE1: Color32 = Color32::from_rgb(0x45, 0x47, 0x5A);
-    const SURFACE2: Color32 = Color32::from_rgb(0x58, 0x5B, 0x70);
-    const OVERLAY0: Color32 = Color32::from_rgb(0x6C, 0x70, 0x86);
-    const TEXT: Color32 = Color32::from_rgb(0xCD, 0xD6, 0xF4);
-    const SUBTEXT0: Color32 = Color32::from_rgb(0xA6, 0xAD, 0xC8);
-    const ROSEWATER: Color32 = Color32::from_rgb(0xF5, 0xE0, 0xDC);
-    const BLUE: Color32 = Color32::from_rgb(0x89, 0xB4, 0xFA);
-    const SAPPHIRE: Color32 = Color32::from_rgb(0x74, 0xC7, 0xEC);
-    const LAVENDER: Color32 = Color32::from_rgb(0xB4, 0xBE, 0xFE);
-    const YELLOW: Color32 = Color32::from_rgb(0xF9, 0xE2, 0xAF);
-    const RED: Color32 = Color32::from_rgb(0xF3, 0x8B, 0xA8);
+    use egui::Stroke;
 
     let mut visuals = egui::Visuals::dark();
     visuals.override_text_color = Some(TEXT);
@@ -151,37 +162,48 @@ fn apply_theme(ctx: &egui::Context) {
     visuals.warn_fg_color = YELLOW;
     visuals.error_fg_color = RED;
     visuals.text_cursor.stroke = Stroke::new(2.0, ROSEWATER);
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(0x89, 0xB4, 0xFA, 80);
+    visuals.selection.bg_fill = eframe::egui::Color32::from_rgba_unmultiplied(0x89, 0xB4, 0xFA, 80);
     visuals.selection.stroke = Stroke::new(1.0, BLUE);
 
+    let radius = egui::CornerRadius::same(6);
     let widgets = &mut visuals.widgets;
     widgets.noninteractive.bg_fill = BASE;
     widgets.noninteractive.weak_bg_fill = BASE;
     widgets.noninteractive.bg_stroke = Stroke::new(1.0, SURFACE0);
     widgets.noninteractive.fg_stroke = Stroke::new(1.0, SUBTEXT0);
+    widgets.noninteractive.corner_radius = radius;
 
     widgets.inactive.bg_fill = SURFACE0;
     widgets.inactive.weak_bg_fill = SURFACE0;
     widgets.inactive.bg_stroke = Stroke::new(1.0, SURFACE1);
     widgets.inactive.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.inactive.corner_radius = radius;
 
     widgets.hovered.bg_fill = SURFACE1;
     widgets.hovered.weak_bg_fill = SURFACE1;
     widgets.hovered.bg_stroke = Stroke::new(1.0, SURFACE2);
     widgets.hovered.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.hovered.corner_radius = radius;
 
     widgets.active.bg_fill = SURFACE2;
     widgets.active.weak_bg_fill = SURFACE2;
     widgets.active.bg_stroke = Stroke::new(1.0, LAVENDER);
     widgets.active.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.active.corner_radius = radius;
 
     widgets.open.bg_fill = SURFACE1;
     widgets.open.weak_bg_fill = SURFACE1;
     widgets.open.bg_stroke = Stroke::new(1.0, OVERLAY0);
     widgets.open.fg_stroke = Stroke::new(1.0, TEXT);
+    widgets.open.corner_radius = radius;
 
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals(visuals);
+    ctx.style_mut_of(egui::Theme::Dark, |style| {
+        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.button_padding = egui::vec2(10.0, 5.0);
+        style.spacing.interact_size.y = 24.0;
+    });
 }
 
 /// One session's worth of worker state: the capture thread and the server it
@@ -748,63 +770,105 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // Panels are added inside the root ui in eframe 0.36, order matters,
-        // and CentralPanel comes last.
-        egui::Panel::top("header").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.controls(ui);
-            self.update_row(ui);
-            ui.add_space(4.0);
-        });
+        // and CentralPanel comes last. The header, console and status bar use
+        // mantle so the base-coloured centre reads as the main surface.
+        egui::Panel::top("header")
+            .frame(
+                egui::Frame::new()
+                    .fill(MANTLE)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
+            .show(ui, |ui| {
+                self.controls(ui);
+                self.update_row(ui);
+            });
 
-        egui::Panel::bottom("status").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match (&self.status.region, self.capturing) {
-                    (Some(region), true) => {
-                        ui.label(format!("capturing — region {region}"));
-                    }
-                    (Some(region), false) => {
-                        ui.label(format!("idle — last region {region}"));
-                    }
-                    (None, true) => {
-                        ui.label("capturing — waiting for the login to detect the region…");
-                    }
-                    (None, false) => {
-                        ui.label("idle");
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.weak(format!("v{}", zzz_update::VERSION));
-                    ui.monospace(format!(
-                        "{} packets · {} snapshots · {} discs · {} w-engines · {} agents",
-                        self.status.packets,
-                        self.status.snapshots,
-                        self.status.discs,
-                        self.status.engines,
-                        self.status.agents,
-                    ));
+        egui::Panel::bottom("status")
+            .frame(
+                egui::Frame::new()
+                    .fill(MANTLE)
+                    .inner_margin(egui::Margin::symmetric(12, 6)),
+            )
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let (status, color) = match (&self.status.region, self.capturing) {
+                        (Some(region), true) => (format!("capturing — region {region}"), GREEN),
+                        (Some(region), false) => (format!("idle — last region {region}"), SUBTEXT0),
+                        (None, true) => (
+                            "capturing — waiting for the login to detect the region…".to_string(),
+                            GREEN,
+                        ),
+                        (None, false) => ("idle".to_string(), SUBTEXT0),
+                    };
+                    let text = egui::RichText::new(status).color(color);
+                    ui.label(if self.capturing { text.strong() } else { text });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("v{}", zzz_update::VERSION))
+                                .size(11.0)
+                                .color(OVERLAY0),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} packets · {} snapshots · {} discs · {} w-engines · {} agents",
+                                self.status.packets,
+                                self.status.snapshots,
+                                self.status.discs,
+                                self.status.engines,
+                                self.status.agents,
+                            ))
+                            .monospace()
+                            .size(12.0)
+                            .color(SUBTEXT0),
+                        );
+                    });
                 });
             });
-        });
 
         egui::Panel::right("console")
             .resizable(true)
-            .default_size(420.0)
-            .min_size(260.0)
+            .default_size(340.0)
+            .min_size(240.0)
+            .frame(
+                egui::Frame::new()
+                    .fill(MANTLE)
+                    .inner_margin(egui::Margin::symmetric(14, 12)),
+            )
             .show(ui, |ui| {
-                ui.heading("Console");
+                section_heading(ui, "Console");
+                ui.add_space(4.0);
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
+                        if self.log_lines.is_empty() {
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new("Capture messages will appear here.")
+                                    .color(OVERLAY0)
+                                    .italics(),
+                            );
+                        }
                         for line in &self.log_lines {
-                            ui.monospace(line);
+                            let color = if line.starts_with("error:") {
+                                RED
+                            } else {
+                                SUBTEXT1
+                            };
+                            ui.label(egui::RichText::new(line).monospace().color(color));
                         }
                     });
             });
 
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.main_panel(ui);
-        });
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(BASE)
+                    .inner_margin(egui::Margin::symmetric(16, 14)),
+            )
+            .show(ui, |ui| {
+                self.main_panel(ui);
+            });
 
         // Stream the console while capturing, and keep polling while the
         // background data update runs.
@@ -818,96 +882,142 @@ impl eframe::App for App {
     }
 }
 
+/// The icon and colour for one change: green plus for additions, red minus
+/// for removals, blue pencil for updates and gold coins for material balances.
+fn change_badge(change: &zzz_scan::ItemChange) -> (&'static str, egui::Color32) {
+    use zzz_scan::ItemChange;
+    match change {
+        ItemChange::DiscAdded { .. }
+        | ItemChange::EngineAdded { .. }
+        | ItemChange::AgentAdded { .. } => ("✨", GREEN),
+        ItemChange::DiscRemoved { .. }
+        | ItemChange::EngineRemoved { .. }
+        | ItemChange::AgentRemoved { .. } => ("🗑", RED),
+        ItemChange::MaterialUpdated { .. } => ("💰", YELLOW),
+        ItemChange::DiscUpdated { .. }
+        | ItemChange::EngineUpdated { .. }
+        | ItemChange::AgentUpdated { .. } => ("✏", BLUE),
+    }
+}
+
+/// A section title: mauve, semibold and slightly above body size.
+fn section_heading(ui: &mut egui::Ui, text: &str) {
+    ui.label(
+        egui::RichText::new(text)
+            .size(17.0)
+            .strong()
+            .color(MAUVE),
+    );
+}
+
 impl App {
     /// The header row: everything the reference's "Scanning" expander had.
     fn controls(&mut self, ui: &mut egui::Ui) {
         let data_ready = self.data().is_some();
 
-        // No region picker: the login handshake names the region, and a wrong
-        // guess by hand was always the harder way to get it right.
-        let start_stop = egui::Button::new(if self.capturing {
-            "Capturing… (click to stop)"
-        } else {
-            "Start capture"
-        });
-        if ui
-            .add_enabled(data_ready || self.capturing, start_stop)
-            .clicked()
-        {
-            if self.capturing {
-                self.stop();
+        ui.horizontal(|ui| {
+            // No region picker: the login handshake names the region, and a wrong
+            // guess by hand was always the harder way to get it right. The start
+            // button is the primary action: blue when idle, green while active.
+            let (start_label, start_fill) = if self.capturing {
+                ("Capturing… (click to stop)", GREEN)
             } else {
-                self.start();
+                ("Start capture", BLUE)
+            };
+            let start_stop = egui::Button::new(
+                egui::RichText::new(start_label).strong().color(CRUST),
+            )
+            .fill(start_fill)
+            .corner_radius(6);
+            if ui
+                .add_enabled(data_ready || self.capturing, start_stop)
+                .clicked()
+            {
+                if self.capturing {
+                    self.stop();
+                } else {
+                    self.start();
+                }
             }
-        }
-        if !data_ready && !self.capturing {
-            ui.weak("waiting for data files…");
-        }
+            if !data_ready && !self.capturing {
+                ui.label(egui::RichText::new("waiting for data files…").color(YELLOW));
+            }
 
-        // The live-export toggle. Turning it on mid-capture starts the capture's
-        // server, which the session already feeds, so a client is served the
-        // latest snapshot at once; turning it off stops the listener. Turning it
-        // on while idle arms it: the server starts with the next capture.
-        let toggle = egui::Button::new(if self.live_export {
-            "Live export: On"
-        } else {
-            "Live export: Off"
-        });
-        if ui.add(toggle).clicked() {
-            self.live_export = !self.live_export;
-            match (&mut self.running, self.live_export) {
-                (Some(running), true) => {
-                    // A new server here would not be the one the session
-                    // broadcasts to, and it would have no snapshot hook: clients
-                    // could connect but never receive anything.
-                    if let Some(server) = &running.server {
-                        match server.start(LIVE_PORT) {
-                            Ok(()) => {
-                                let _ = self.log_tx.as_ref().map(|tx| {
-                                    tx.send(format!(
-                                        "ws: listening on ws://127.0.0.1:{LIVE_PORT}/ws"
-                                    ))
-                                });
-                            }
-                            Err(error) => {
-                                self.live_export = false;
-                                if let Some(log_tx) = &self.log_tx {
-                                    let _ = log_tx.send(format!("ws: {error}"));
+            // The live-export toggle. Turning it on mid-capture starts the capture's
+            // server, which the session already feeds, so a client is served the
+            // latest snapshot at once; turning it off stops the listener. Turning it
+            // on while idle arms it: the server starts with the next capture.
+            let toggle = if self.live_export {
+                egui::Button::new(
+                    egui::RichText::new("Live export: On")
+                        .strong()
+                        .color(CRUST),
+                )
+                .fill(GREEN)
+                .corner_radius(6)
+            } else {
+                egui::Button::new(egui::RichText::new("Live export: Off").color(SUBTEXT0))
+                    .fill(SURFACE0)
+                    .corner_radius(6)
+            };
+            if ui.add(toggle).clicked() {
+                self.live_export = !self.live_export;
+                match (&mut self.running, self.live_export) {
+                    (Some(running), true) => {
+                        // A new server here would not be the one the session
+                        // broadcasts to, and it would have no snapshot hook: clients
+                        // could connect but never receive anything.
+                        if let Some(server) = &running.server {
+                            match server.start(LIVE_PORT) {
+                                Ok(()) => {
+                                    let _ = self.log_tx.as_ref().map(|tx| {
+                                        tx.send(format!(
+                                            "ws: listening on ws://127.0.0.1:{LIVE_PORT}/ws"
+                                        ))
+                                    });
+                                }
+                                Err(error) => {
+                                    self.live_export = false;
+                                    if let Some(log_tx) = &self.log_tx {
+                                        let _ = log_tx.send(format!("ws: {error}"));
+                                    }
                                 }
                             }
                         }
                     }
-                }
-                (Some(running), false) => {
-                    // Stop listening but keep the server: the session holds it,
-                    // and turning live export back on restarts the same one.
-                    if let Some(server) = &running.server {
-                        server.stop();
+                    (Some(running), false) => {
+                        // Stop listening but keep the server: the session holds it,
+                        // and turning live export back on restarts the same one.
+                        if let Some(server) = &running.server {
+                            server.stop();
+                        }
                     }
+                    // Idle: there is no server yet, so keep the flag. Start capture
+                    // picks it up and starts the server alongside the session.
+                    (None, _) => {}
                 }
-                // Idle: there is no server yet, so keep the flag. Start capture
-                // picks it up and starts the server alongside the session.
-                (None, _) => {}
             }
-        }
+        });
 
-        ui.separator();
-        ui.label("Sync:");
-        ui.checkbox(&mut self.settings.export_discs, "Discs");
-        ui.checkbox(&mut self.settings.export_engines, "W-engines");
-        ui.checkbox(&mut self.settings.export_agents, "Agents");
-        // On by default: a uid is what makes a record identifiable across two
-        // captures. Unticking it gives the reference's bytes.
-        ui.checkbox(&mut self.settings.export_uids, "UIDs");
-        ui.checkbox(&mut self.settings.export_materials, "Materials");
-        ui.checkbox(
-            &mut self.settings.export_disc_equip_status,
-            "Disc equip status",
-        );
-        ui.checkbox(
-            &mut self.settings.export_engine_equip_status,
-            "W-engine equip status",
-        );
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Sync:").size(12.0).color(SUBTEXT0));
+            ui.checkbox(&mut self.settings.export_discs, "Discs");
+            ui.checkbox(&mut self.settings.export_engines, "W-engines");
+            ui.checkbox(&mut self.settings.export_agents, "Agents");
+            // On by default: a uid is what makes a record identifiable across two
+            // captures. Unticking it gives the reference's bytes.
+            ui.checkbox(&mut self.settings.export_uids, "UIDs");
+            ui.checkbox(&mut self.settings.export_materials, "Materials");
+            ui.checkbox(
+                &mut self.settings.export_disc_equip_status,
+                "Disc equip status",
+            );
+            ui.checkbox(
+                &mut self.settings.export_engine_equip_status,
+                "W-engine equip status",
+            );
+        });
         // While capturing the worker owns a copy; mirror the toggles into it
         // so they apply to the next snapshot without a restart.
         if let Some(live) = &self.live_settings {
@@ -973,22 +1083,50 @@ impl App {
     /// The centre: the embedded-data error, the idle note, or the inventory.
     fn main_panel(&mut self, ui: &mut egui::Ui) {
         if let Some(error) = self.data_error() {
-            ui.heading("The embedded data did not load");
-            ui.label(error);
-            ui.label(
-                "datamine.json, nap.json and the name cache are compiled into this \
-                 build, so there is nothing to download: this is a broken build, and a \
-                 newer one is the fix.",
-            );
+            ui.add_space(32.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new("The embedded data did not load")
+                        .size(22.0)
+                        .strong()
+                        .color(RED),
+                );
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(error).color(SUBTEXT0));
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(
+                        "datamine.json, nap.json and the name cache are compiled into this \
+                         build, so there is nothing to download: this is a broken build, \
+                         and a newer one is the fix.",
+                    )
+                    .color(SUBTEXT0),
+                );
+            });
             return;
         }
 
         let Some(change_log) = &self.change_log else {
-            ui.heading("Not capturing");
-            ui.label(
-                "Press “Start capture”, then log into the game. The region is \
-                      detected from the login automatically.",
-            );
+            ui.add_space(56.0);
+            ui.vertical_centered(|ui| {
+                ui.label(
+                    egui::RichText::new("Not capturing")
+                        .size(24.0)
+                        .strong()
+                        .color(MAUVE),
+                );
+                ui.add_space(8.0);
+                ui.label(
+                    egui::RichText::new("Press “Start capture”, then log into the game.")
+                        .size(14.0)
+                        .color(SUBTEXT0),
+                );
+                ui.label(
+                    egui::RichText::new("The region is detected from the login automatically.")
+                        .size(14.0)
+                        .color(OVERLAY0),
+                );
+            });
             return;
         };
 
@@ -1008,43 +1146,101 @@ impl App {
                 _ => {}
             }
         }
-        ui.heading("This session");
-        ui.label(format!(
-            "{discs_added} discs added · {discs_removed} removed · \
-             {engines_added} w-engines added · {engines_removed} removed · \
-             {agents_added} agents added"
-        ));
+        section_heading(ui, "This session");
+        ui.add_space(2.0);
+        ui.horizontal_wrapped(|ui| {
+            let dot = |ui: &mut egui::Ui| {
+                ui.label(egui::RichText::new("·").color(OVERLAY0));
+            };
+            ui.label(
+                egui::RichText::new(format!("{discs_added} discs added")).color(GREEN),
+            );
+            dot(ui);
+            ui.label(
+                egui::RichText::new(format!("{discs_removed} removed")).color(RED),
+            );
+            dot(ui);
+            ui.label(
+                egui::RichText::new(format!("{engines_added} w-engines added")).color(GREEN),
+            );
+            dot(ui);
+            ui.label(
+                egui::RichText::new(format!("{engines_removed} removed")).color(RED),
+            );
+            dot(ui);
+            ui.label(
+                egui::RichText::new(format!("{agents_added} agents added")).color(GREEN),
+            );
+        });
         if self.status.packets > 0 {
-            ui.separator();
-            ui.label(format!(
-                "inventory now: {} discs, {} w-engines, {} agents",
-                self.status.discs, self.status.engines, self.status.agents,
-            ));
+            ui.label(
+                egui::RichText::new(format!(
+                    "inventory now: {} discs, {} w-engines, {} agents",
+                    self.status.discs, self.status.engines, self.status.agents,
+                ))
+                .color(SUBTEXT1),
+            );
         }
+        ui.add_space(4.0);
         // The file-export equivalent of `zzzcli export` with the window's
         // Sync toggles: works with live export off, and after the capture
         // stopped, from the last published inventory.
         let can_copy = self.inventory.is_some() && self.data().is_some();
         if ui
-            .add_enabled(can_copy, egui::Button::new("Copy ZOD JSON"))
+            .add_enabled(
+                can_copy,
+                egui::Button::new(egui::RichText::new("Copy ZOD JSON").color(TEXT))
+                    .fill(SURFACE0)
+                    .corner_radius(6),
+            )
             .clicked()
         {
             self.copy_zod(ui.ctx());
         }
 
+        ui.add_space(6.0);
         ui.separator();
-        ui.heading("Changes");
-        ui.add_space(2.0);
+        ui.add_space(4.0);
+        section_heading(ui, "Changes");
+        ui.add_space(4.0);
         egui::ScrollArea::vertical().show(ui, |ui| {
             for entry in entries.iter().rev() {
                 // Newest at the top, like a feed. The sequence number keeps the
-                // capture order readable even after trimming.
-                ui.monospace(format!("{:>4}  {}", entry.sequence, entry.text));
+                // capture order readable even after trimming. The icon and its
+                // colour tell added, removed and changed apart at a glance.
+                let (icon, color) = change_badge(&entry.change);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("{:>3}", entry.sequence))
+                            .monospace()
+                            .size(11.0)
+                            .color(OVERLAY0),
+                    );
+                    egui::Frame::new()
+                        .fill(color.gamma_multiply(0.22))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(5, 1))
+                        .show(ui, |ui| {
+                            ui.label(egui::RichText::new(icon).size(12.0).color(color));
+                        });
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(&entry.text)
+                                .size(13.0)
+                                .color(SUBTEXT1),
+                        )
+                        .wrap(),
+                    );
+                });
             }
             if entries.is_empty() {
-                ui.weak(
-                    "Nothing yet. Discs, w-engines and agents appear here as \
+                ui.label(
+                    egui::RichText::new(
+                        "Nothing yet. Discs, w-engines and agents appear here as \
                          the game sends them.",
+                    )
+                    .color(OVERLAY0)
+                    .italics(),
                 );
             }
         });
