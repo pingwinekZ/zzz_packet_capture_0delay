@@ -166,10 +166,7 @@ impl IMaterials {
                 "etherPlatingAgent",
                 self.ether_plating_agent.map(json::number),
             ),
-            (
-                "hifiMasterCopy",
-                self.hifi_master_copy.map(json::number),
-            ),
+            ("hifiMasterCopy", self.hifi_master_copy.map(json::number)),
         ])
     }
 }

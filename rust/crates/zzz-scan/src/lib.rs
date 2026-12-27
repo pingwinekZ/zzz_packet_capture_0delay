@@ -135,24 +135,35 @@ impl<'a> Decoder<'a> {
         } else {
             &[]
         };
-        let decrypted = self.session.decrypt_body(body);
         self.stats.messages += 1;
 
         let command_id = header.command_id;
         let is_token_response = u32::from(command_id) == self.datamine.cmd_player_get_token_sc_rsp;
 
-        // The token response is the one message decrypted with the region pad only,
-        // so it is handled on its own and does not fall through to the parser.
-        if self.session.server_rand_key.is_none() && is_token_response {
-            match Session::extract_server_rand_key(&decrypted) {
+        // A token response is encrypted with the region pad, never with the
+        // session pad: the first one starts the session, and a later one means
+        // the game reconnected and logged in again (new KCP stream, new session
+        // key). Its body is therefore tried with the region pad even after a
+        // session key is known; getting a key out of it replaces the old session.
+        if is_token_response {
+            let region_decrypted = self.session.decrypt_with_region_pad(body);
+            match Session::extract_server_rand_key(&region_decrypted) {
                 Ok(key) => {
-                    self.session.server_rand_key = Some(key);
+                    self.session.restart(key);
                     events.push(DecodeEvent::ServerRandKey { key });
+                    return events;
                 }
-                Err(error) => events.push(DecodeEvent::ServerRandKeyFailed { error }),
+                Err(error) if self.session.server_rand_key.is_none() => {
+                    events.push(DecodeEvent::ServerRandKeyFailed { error });
+                    return events;
+                }
+                // A token response after the handshake that does not decrypt to a
+                // key is not a new login; let it through as an ordinary message.
+                Err(_) => {}
             }
-            return events;
         }
+
+        let decrypted = self.session.decrypt_body(body);
 
         // Until the pad is known, every sufficiently long body is a chance to
         // recover the seed. The declared length is used, matching the original.
@@ -516,6 +527,72 @@ mod tests {
             "only the sync message decodes; the token response returns early"
         );
         assert_eq!(scanner.kcp_stats().conv_resets, 0);
+    }
+
+    #[test]
+    fn a_second_login_replaces_the_session_key() {
+        let data = game_data();
+        let (_, seed_text) = data.datamine.xor_seeds.iter().next().expect("a region");
+        let seed = u64::from_str_radix(seed_text, 16).expect("hex seed");
+        let region_pad = XorPad::for_region(seed);
+        let (_, mut scanner) = run_handshake(&data, &region_pad, region_pad.clone());
+        assert!(scanner.handshake_complete());
+        assert_eq!(scanner.stats().decoded, 1);
+
+        // The game reconnected: a new KCP conv, a new server key and a new seed,
+        // with the token response XORed with the region pad again.
+        let second_key: u64 = 0x0BAD_F00D_1234_5678;
+        let second_time = LOGIN_TIME + 3600;
+        let token_plain = {
+            let ciphertext = rsa::encrypt_block(&second_key.to_le_bytes()).unwrap();
+            let mut message = Message::default();
+            message.fields.push(Field::new(
+                9,
+                Value::LengthDelimited(b64_encode(&ciphertext).into_bytes()),
+            ));
+            message.encode()
+        };
+        let token_wire = xorpad::xor_bytes(&token_plain, region_pad.bytes());
+        let session_key = second_key ^ client_rand_key(seed_from_unix_seconds(second_time));
+        let session_pad = xorpad::session(session_key);
+        let carrier_wire = xorpad::xor_bytes(&carrier_body(), &session_pad);
+        let sync_wire = xorpad::xor_bytes(&sync_body(), &session_pad);
+
+        let conv = CONV + 1;
+        let mut events = Vec::new();
+        for (sn, (command_id, body)) in [
+            (data.datamine.cmd_player_get_token_sc_rsp as u16, token_wire),
+            (data.datamine.cmd_player_sync_sc_notify as u16, carrier_wire),
+            (data.datamine.cmd_player_sync_sc_notify as u16, sync_wire),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut seg = segment(sn as u32, &message(command_id, &body));
+            seg[0..4].copy_from_slice(&conv.to_le_bytes());
+            events.extend(scanner.feed(&seg, Direction::Incoming, second_time));
+        }
+
+        assert_eq!(
+            events.first(),
+            Some(&DecodeEvent::ServerRandKey { key: second_key }),
+            "events were {events:?}"
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, DecodeEvent::ServerRandKeyFailed { .. })),
+            "events were {events:?}"
+        );
+        assert!(scanner.handshake_complete());
+        assert_eq!(scanner.session().server_rand_key, Some(second_key));
+        assert_eq!(scanner.session().session_key, Some(session_key));
+        assert!(
+            matches!(events.last(), Some(DecodeEvent::Message { bytes, .. }) if *bytes == sync_body().len()),
+            "events were {events:?}"
+        );
+        assert_eq!(scanner.kcp_stats().conv_resets, 1);
+        assert_eq!(scanner.stats().decoded, 2, "each login's sync decodes");
     }
 
     #[test]

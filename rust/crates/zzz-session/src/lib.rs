@@ -366,8 +366,16 @@ impl<'a> Session<'a> {
     }
 
     /// Scores the held-back packets the way `replay` scores a dump.
+    ///
+    /// The newest [`DETECT_PACKETS`] packets are scored, not the oldest: a capture
+    /// can start while the game is already running, and the login handshake then
+    /// arrives long after the first packets, which earlier attempts have scored
+    /// already. A recorded capture's login is at its start, so for a dump the two
+    /// windows are the same.
     fn detect(&mut self) -> Option<(String, u64)> {
         let pending_len = self.pending.len();
+        let window = DETECT_PACKETS.min(pending_len);
+        let start = pending_len - window;
         let mut best: Option<(String, u64, u64)> = None;
         for (label, seed) in &self.candidates {
             let scanner = Scanner::new(
@@ -376,12 +384,7 @@ impl<'a> Session<'a> {
                 &self.data.nap,
             );
             let mut trial = scanner;
-            for held in self
-                .pending
-                .packets
-                .iter()
-                .take(DETECT_PACKETS.min(pending_len))
-            {
+            for held in self.pending.packets[start..].iter() {
                 trial.feed(&held.data, held.direction(), held.timestamp);
             }
             let score = trial.stats().decoded;
@@ -394,8 +397,7 @@ impl<'a> Session<'a> {
         }
         let (label, seed, score) = best?;
         self.callbacks.log(format!(
-            "region detected: {label}, {score} messages in the first {} packets",
-            DETECT_PACKETS.min(pending_len)
+            "region detected: {label}, {score} messages in the last {window} packets"
         ));
         Some((label, seed))
     }
@@ -674,7 +676,9 @@ pub fn describe_change(
                 if level > previous_level {
                     notes.push(format!("levelled up from Lv{previous_level} to Lv{level}"));
                 } else {
-                    notes.push(format!("level changed from Lv{previous_level} to Lv{level}"));
+                    notes.push(format!(
+                        "level changed from Lv{previous_level} to Lv{level}"
+                    ));
                 }
             }
             if lock != previous_lock {
@@ -693,10 +697,7 @@ pub fn describe_change(
             if notes.is_empty() {
                 format!("Disc {name} updated (Lv{level} R{rarity}, uid {uid})")
             } else {
-                format!(
-                    "Disc {name}: {} (R{rarity}, uid {uid})",
-                    notes.join(", ")
-                )
+                format!("Disc {name}: {} (R{rarity}, uid {uid})", notes.join(", "))
             }
         }
         ItemChange::DiscRemoved { uid, id } => {
@@ -725,7 +726,9 @@ pub fn describe_change(
                 if level > previous_level {
                     notes.push(format!("levelled up from Lv{previous_level} to Lv{level}"));
                 } else {
-                    notes.push(format!("level changed from Lv{previous_level} to Lv{level}"));
+                    notes.push(format!(
+                        "level changed from Lv{previous_level} to Lv{level}"
+                    ));
                 }
             }
             if phase != previous_phase {
@@ -905,8 +908,14 @@ mod tests {
             previous_level: 60,
             previous_weapon_uid: 0,
             weapon_uid: 0,
-            previous_dressed_equips: vec![zzz_scan::DressedEquip { uid: 18879, slot: 2 }],
-            dressed_equips: vec![zzz_scan::DressedEquip { uid: 13808, slot: 2 }],
+            previous_dressed_equips: vec![zzz_scan::DressedEquip {
+                uid: 18879,
+                slot: 2,
+            }],
+            dressed_equips: vec![zzz_scan::DressedEquip {
+                uid: 13808,
+                slot: 2,
+            }],
         };
         assert_eq!(
             describe_change(&change, &names, Some(&inventory)),

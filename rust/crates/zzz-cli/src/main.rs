@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use std::collections::BTreeMap;
 
 use clap::{Args, Parser, Subcommand};
-use zzz_capture::{Capture, Dump, Packet, GAME_PORT};
+use zzz_capture::{Capture, Dump, Packet, GAME_PORT, MAX_PACKET_SIZE};
 use zzz_crypto::xorpad::XorPad;
 use zzz_export::{ExportSettings, Izod, NanokaNames};
 use zzz_gamedata::GameData;
@@ -23,9 +23,8 @@ use zzz_wire::{Message, Value};
 
 mod census;
 
-/// The biggest packet either backend can hand over (`WINDIVERT_MTU_MAX`, and
-/// also libpcap's 16-bit snaplen).
-const BUFFER_SIZE: usize = 0xFFFF;
+/// The biggest packet either backend can hand over (`WINDIVERT_MTU_MAX`).
+const BUFFER_SIZE: usize = MAX_PACKET_SIZE;
 /// How often the dump is written while capturing, so an interrupt still leaves a
 /// usable file.
 const CHECKPOINT: Duration = Duration::from_secs(2);
@@ -804,7 +803,7 @@ fn replay(
         data.datamine.xor_seeds.len()
     );
 
-    let (chosen, detection) = choose_seed(&dump, &data, &candidates);
+    let (chosen, detection) = choose_seed(&dump, &data, &candidates, false);
     for line in &detection {
         println!("{line}");
     }
@@ -928,7 +927,7 @@ fn probe(
     }
     let data = GameData::load().map_err(|error| error.to_string())?;
     let candidates = candidate_seeds(&data, region, seed)?;
-    let (chosen, detection) = choose_seed(&dump, &data, &candidates);
+    let (chosen, detection) = choose_seed(&dump, &data, &candidates, false);
     for line in &detection {
         println!("#{}", line.trim_end());
     }
@@ -1195,7 +1194,7 @@ fn export(
     let dump = Dump::load(input).map_err(|error| error.to_string())?;
     let data = GameData::load().map_err(|error| error.to_string())?;
     let candidates = candidate_seeds(&data, region, seed)?;
-    let (chosen, detection) = choose_seed(&dump, &data, &candidates);
+    let (chosen, detection) = choose_seed(&dump, &data, &candidates, false);
     for line in detection {
         say(line);
     }
@@ -1551,7 +1550,9 @@ impl<'a> Live<'a> {
             if self.pending.len() < DETECT_PACKETS || self.pending.len() % half_window != 0 {
                 return Ok(());
             }
-            let (chosen, detection) = choose_seed(&self.pending, self.data, self.candidates);
+            // The login can start long after the capture did: score the newest
+            // packets, where a fresh handshake would be.
+            let (chosen, detection) = choose_seed(&self.pending, self.data, self.candidates, true);
             let Some((label, value)) = chosen else {
                 if self.pending.len() >= LIVE_DETECT_LIMIT {
                     return Err(format!(
@@ -1882,10 +1883,15 @@ fn candidate_seeds(
 /// Returns the chosen seed and the lines describing how it was chosen. The lines
 /// are returned rather than printed so that a caller writing JSON to stdout can
 /// send them to stderr instead.
+/// `tail` picks which packets are scored: `false` is the start of the dump, which
+/// is where a recorded capture's login is; `true` is the newest
+/// [`DETECT_PACKETS`] packets, which is where a live capture's login appears when
+/// it starts while the game is already running.
 fn choose_seed(
     dump: &Dump,
     data: &GameData,
     candidates: &[(String, u64)],
+    tail: bool,
 ) -> (Option<(String, u64)>, Vec<String>) {
     let mut report = Vec::new();
 
@@ -1895,14 +1901,14 @@ fn choose_seed(
         return (Some((label.clone(), *seed)), report);
     }
 
+    let window = DETECT_PACKETS.min(dump.len());
+    let start = if tail { dump.len() - window } else { 0 };
     let mut best: Option<(String, u64, u64)> = None;
     for (label, seed) in candidates {
-        let scanner = scan(
-            dump,
-            data,
-            XorPad::for_region(*seed),
-            DETECT_PACKETS.min(dump.len()),
-        );
+        let mut scanner = Scanner::new(XorPad::for_region(*seed), &data.datamine, &data.nap);
+        for packet in &dump.packets[start..start + window] {
+            scanner.feed(&packet.data, packet.direction(), packet.timestamp);
+        }
         let score = scanner.stats().decoded;
         let complete = scanner.handshake_complete();
         report.push(format!(
@@ -1926,7 +1932,8 @@ fn choose_seed(
 
     let chosen = best.map(|(label, seed, score)| {
         report.push(format!(
-            "  detected region: {label} ({seed:016X}), {score} messages in the first {DETECT_PACKETS}"
+            "  detected region: {label} ({seed:016X}), {score} messages in the {} {window} packets",
+            if tail { "last" } else { "first" }
         ));
         (label, seed)
     });
@@ -2076,9 +2083,7 @@ fn report_inventory(data: &GameData, scanner: &Scanner<'_>, list_discs: bool) {
             match id {
                 zzz_scan::MATERIAL_DENNIES => Some("Dennies"),
                 zzz_scan::MATERIAL_MOLDED_PLATING_AGENT => Some("Molded Plating Agent"),
-                zzz_scan::MATERIAL_CRYSTALLIZED_PLATING_AGENT => {
-                    Some("Crystallized Plating Agent")
-                }
+                zzz_scan::MATERIAL_CRYSTALLIZED_PLATING_AGENT => Some("Crystallized Plating Agent"),
                 zzz_scan::MATERIAL_ETHER_PLATING_AGENT => Some("Ether Plating Agent"),
                 zzz_scan::MATERIAL_HIFI_MASTER_COPY => Some("Hi-Fi Master Copy"),
                 _ => None,

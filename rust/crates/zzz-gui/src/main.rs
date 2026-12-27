@@ -32,7 +32,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eframe::egui;
-use zzz_capture::{Capture, GAME_PORT};
+use zzz_capture::{Capture, GAME_PORT, MAX_PACKET_SIZE};
 use zzz_export::{ExportSettings, Izod, NanokaNames};
 use zzz_gamedata::GameData; // compiled-in data: no download, no reuse path
 use zzz_live::Server;
@@ -65,7 +65,7 @@ fn main() -> eframe::Result {
         Box::new(|creation| {
             apply_theme(&creation.egui_ctx);
             #[cfg(target_os = "windows")]
-            apply_windows_titlebar(&creation);
+            apply_windows_titlebar(creation);
             Ok(Box::new(App::new()))
         }),
     )
@@ -98,15 +98,13 @@ fn apply_windows_titlebar(creation: &eframe::CreationContext<'_>) {
         return;
     };
     let hwnd = win32.hwnd.get() as *mut core::ffi::c_void;
-    let set = |attribute: u32, value: u32| {
-        unsafe {
-            DwmSetWindowAttribute(
-                hwnd,
-                attribute,
-                (&value as *const u32).cast(),
-                std::mem::size_of::<u32>() as u32,
-            );
-        }
+    let set = |attribute: u32, value: u32| unsafe {
+        DwmSetWindowAttribute(
+            hwnd,
+            attribute,
+            (&value as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
     };
     // COLORREF is 0x00BBGGRR.
     let colorref = |r: u32, g: u32, b: u32| r | (g << 8) | (b << 16);
@@ -735,7 +733,7 @@ fn run_session(args: SessionArgs) {
         server.on_snapshot_requested(move || source.lock().unwrap().clone());
     }
 
-    let mut buffer = vec![0u8; 0xFFFF];
+    let mut buffer = vec![0u8; MAX_PACKET_SIZE];
     loop {
         // The Sync checkboxes write through here: re-read the shared settings
         // every packet so mid-capture toggles apply to the next snapshot.
@@ -902,12 +900,7 @@ fn change_badge(change: &zzz_scan::ItemChange) -> (&'static str, egui::Color32) 
 
 /// A section title: mauve, semibold and slightly above body size.
 fn section_heading(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        egui::RichText::new(text)
-            .size(17.0)
-            .strong()
-            .color(MAUVE),
-    );
+    ui.label(egui::RichText::new(text).size(17.0).strong().color(MAUVE));
 }
 
 impl App {
@@ -924,11 +917,10 @@ impl App {
             } else {
                 ("Start capture", BLUE)
             };
-            let start_stop = egui::Button::new(
-                egui::RichText::new(start_label).strong().color(CRUST),
-            )
-            .fill(start_fill)
-            .corner_radius(6);
+            let start_stop =
+                egui::Button::new(egui::RichText::new(start_label).strong().color(CRUST))
+                    .fill(start_fill)
+                    .corner_radius(6);
             if ui
                 .add_enabled(data_ready || self.capturing, start_stop)
                 .clicked()
@@ -948,13 +940,9 @@ impl App {
             // latest snapshot at once; turning it off stops the listener. Turning it
             // on while idle arms it: the server starts with the next capture.
             let toggle = if self.live_export {
-                egui::Button::new(
-                    egui::RichText::new("Live export: On")
-                        .strong()
-                        .color(CRUST),
-                )
-                .fill(GREEN)
-                .corner_radius(6)
+                egui::Button::new(egui::RichText::new("Live export: On").strong().color(CRUST))
+                    .fill(GREEN)
+                    .corner_radius(6)
             } else {
                 egui::Button::new(egui::RichText::new("Live export: Off").color(SUBTEXT0))
                     .fill(SURFACE0)
@@ -1152,25 +1140,15 @@ impl App {
             let dot = |ui: &mut egui::Ui| {
                 ui.label(egui::RichText::new("·").color(OVERLAY0));
             };
-            ui.label(
-                egui::RichText::new(format!("{discs_added} discs added")).color(GREEN),
-            );
+            ui.label(egui::RichText::new(format!("{discs_added} discs added")).color(GREEN));
             dot(ui);
-            ui.label(
-                egui::RichText::new(format!("{discs_removed} removed")).color(RED),
-            );
+            ui.label(egui::RichText::new(format!("{discs_removed} removed")).color(RED));
             dot(ui);
-            ui.label(
-                egui::RichText::new(format!("{engines_added} w-engines added")).color(GREEN),
-            );
+            ui.label(egui::RichText::new(format!("{engines_added} w-engines added")).color(GREEN));
             dot(ui);
-            ui.label(
-                egui::RichText::new(format!("{engines_removed} removed")).color(RED),
-            );
+            ui.label(egui::RichText::new(format!("{engines_removed} removed")).color(RED));
             dot(ui);
-            ui.label(
-                egui::RichText::new(format!("{agents_added} agents added")).color(GREEN),
-            );
+            ui.label(egui::RichText::new(format!("{agents_added} agents added")).color(GREEN));
         });
         if self.status.packets > 0 {
             ui.label(
@@ -1225,9 +1203,7 @@ impl App {
                         });
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(&entry.text)
-                                .size(13.0)
-                                .color(SUBTEXT1),
+                            egui::RichText::new(&entry.text).size(13.0).color(SUBTEXT1),
                         )
                         .wrap(),
                     );

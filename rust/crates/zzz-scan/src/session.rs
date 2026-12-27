@@ -67,6 +67,10 @@ pub struct Session {
     pub server_rand_key: Option<u64>,
     pub client_rand_key: Option<u64>,
     pub session_key: Option<u64>,
+    /// The region pad. Every login starts with it: the `PlayerGetTokenScRsp` that
+    /// carries the login's key is always XORed with this pad, also when the game
+    /// logs in again while the capture is running.
+    region_pad: XorPad,
     /// The region pad until the handshake completes, the session pad after.
     pad: XorPad,
     pad_ready: bool,
@@ -79,9 +83,27 @@ impl Session {
             server_rand_key: None,
             client_rand_key: None,
             session_key: None,
+            region_pad: region_pad.clone(),
             pad: region_pad,
             pad_ready: false,
         }
+    }
+
+    /// XORs a body with the region pad, the pad a login's token response uses.
+    pub fn decrypt_with_region_pad(&self, body: &[u8]) -> Vec<u8> {
+        xorpad::xor_bytes(body, self.region_pad.bytes())
+    }
+
+    /// Starts a new login: the game reconnected and sent a fresh
+    /// `PlayerGetTokenScRsp`, so the previous session key no longer applies.
+    /// The region pad is active again until [`Session::derive_session_key`]
+    /// recovers the new client seed.
+    pub fn restart(&mut self, server_rand_key: u64) {
+        self.server_rand_key = Some(server_rand_key);
+        self.client_rand_key = None;
+        self.session_key = None;
+        self.pad = self.region_pad.clone();
+        self.pad_ready = false;
     }
 
     /// Whether the session pad has replaced the region pad.

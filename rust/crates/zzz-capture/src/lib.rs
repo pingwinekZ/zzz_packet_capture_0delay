@@ -48,6 +48,12 @@ pub use zzz_wire::kcp::Direction;
 /// The port Zenless Zone Zero's KCP session uses.
 pub const GAME_PORT: u16 = 20501;
 
+/// Largest packet either backend can hand over: `WINDIVERT_MTU_MAX`
+/// (40 + 0xFFFF, an IPv6 header over the biggest payload). A shorter buffer makes
+/// `WinDivertRecv` fail with ERROR_INSUFFICIENT_BUFFER and ends the capture, so a
+/// receive loop offers at least this much.
+pub const MAX_PACKET_SIZE: usize = 40 + 0xFFFF;
+
 /// One captured datagram: the UDP payload plus what we know about it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Packet {

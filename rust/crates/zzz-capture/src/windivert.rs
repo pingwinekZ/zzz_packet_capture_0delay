@@ -40,15 +40,22 @@ const SHUTDOWN_RECV: i32 = 1;
 const INVALID_HANDLE_VALUE: isize = -1;
 
 const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+/// What `WinDivertRecv` reports once a shutdown was requested and the queue is
+/// empty (`WinDivertShutdown` from another thread ends a blocked receive with it).
+const ERROR_NO_DATA: u32 = 232;
 const ERROR_NO_MORE_ITEMS: u32 = 259;
 const ERROR_OPERATION_ABORTED: u32 = 995;
 
-/// Queue parameters, matching `WinDivertDevice::setPacketQueueParams` in the C++
-/// build. A login burst arrives faster than we drain, and a dropped segment is
-/// never retransmitted to a passive observer, so the queue is deliberately big.
+/// Queue parameters. A login burst arrives faster than we drain (thousands of
+/// packets per second, mostly retransmissions), and a dropped segment is never
+/// retransmitted to a passive observer, so the queue is deliberately at its
+/// maximum. `WinDivertSetParam` rejects an out-of-range value with
+/// ERROR_INVALID_PARAMETER and leaves the previous setting in place, which is how
+/// a size over the driver's 32 MB cap used to end up at the 4 MB default:
+/// `WINDIVERT_PARAM_QUEUE_SIZE_MAX` is 33554432.
 const QUEUE_LENGTH: u64 = 8192;
 const QUEUE_TIME: u64 = 8192;
-const QUEUE_SIZE: u64 = 64 * 1024 * 1024;
+const QUEUE_SIZE: u64 = 32 * 1024 * 1024;
 
 /// `sizeof(WINDIVERT_ADDRESS)`, straight from `windivert.h`:
 ///
@@ -86,9 +93,6 @@ fn address_is_outbound(address: &[u8]) -> bool {
         .get(ADDRESS_OUTBOUND_OFFSET)
         .is_some_and(|byte| byte & ADDRESS_OUTBOUND_MASK != 0)
 }
-
-/// Largest packet WinDivert can hand us (`WINDIVERT_MTU_MAX`).
-pub const MAX_PACKET_SIZE: usize = 0xFFFF;
 
 type Handle = *mut c_void;
 
@@ -274,9 +278,9 @@ impl Capture {
             if ok == 0 {
                 let code = unsafe { GetLastError() };
                 return match code {
-                    // Both mean "this handle is finished": shutdown was requested,
-                    // or the driver went away.
-                    ERROR_NO_MORE_ITEMS | ERROR_OPERATION_ABORTED => Ok(None),
+                    // All mean "this handle is finished": shutdown was requested
+                    // and the queue ran empty, or the driver went away.
+                    ERROR_NO_DATA | ERROR_NO_MORE_ITEMS | ERROR_OPERATION_ABORTED => Ok(None),
                     ERROR_INSUFFICIENT_BUFFER => Err(CaptureError::BufferTooSmall),
                     other => Err(CaptureError::RecvFailed(other)),
                 };

@@ -184,11 +184,7 @@ fn schemes(datamine: &Datamine) -> Vec<(u32, Node)> {
                                 "materialCount",
                                 Tag::Varint,
                             ),
-                            spec(
-                                datamine.player_bag.material_id,
-                                "materialId",
-                                Tag::Varint,
-                            ),
+                            spec(datamine.player_bag.material_id, "materialId", Tag::Varint),
                         ],
                     },
                 )],
@@ -669,7 +665,7 @@ fn choose(
     seed: Option<&str>,
 ) -> Result<(String, u64), String> {
     let candidates = crate::candidate_seeds(data, region, seed)?;
-    let (chosen, detection) = crate::choose_seed(dump, data, &candidates);
+    let (chosen, detection) = crate::choose_seed(dump, data, &candidates, false);
     for line in &detection {
         println!("#{}", line.trim_end());
     }

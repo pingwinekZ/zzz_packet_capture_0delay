@@ -428,11 +428,7 @@ impl Inventory {
             if field.number == datamine.sync_avatar_data.avatars {
                 if let Some(nested) = field.value.as_message() {
                     let agent = AgentInfo::from_message(&nested, datamine);
-                    let previous = self
-                        .agents
-                        .iter()
-                        .find(|held| held.id == agent.id)
-                        .cloned();
+                    let previous = self.agents.iter().find(|held| held.id == agent.id).cloned();
                     let (changed, kind, _) = self.upsert_agent(agent.clone());
                     if changed {
                         result.changed = true;
@@ -468,11 +464,7 @@ impl Inventory {
             if field.number == datamine.sync_item_data.equips {
                 if let Some(nested) = field.value.as_message() {
                     let disc = DiscInfo::from_message(&nested, datamine);
-                    let previous = self
-                        .discs
-                        .iter()
-                        .find(|held| held.uid == disc.uid)
-                        .cloned();
+                    let previous = self.discs.iter().find(|held| held.uid == disc.uid).cloned();
                     let (changed, kind) = self.upsert_disc(disc.clone());
                     if changed {
                         result.changed = true;
@@ -686,11 +678,7 @@ impl Inventory {
             }
             if let Some(nested) = field.value.as_message() {
                 let disc = DiscInfo::from_message(&nested, datamine);
-                let previous = self
-                    .discs
-                    .iter()
-                    .find(|held| held.uid == disc.uid)
-                    .cloned();
+                let previous = self.discs.iter().find(|held| held.uid == disc.uid).cloned();
                 let (_, kind) = self.upsert_disc(disc.clone());
                 if let Some(change) = disc_change(previous.as_ref(), &disc, kind) {
                     changes.push(change);
@@ -744,11 +732,7 @@ impl Inventory {
             }
             if let Some(nested) = field.value.as_message() {
                 let agent = AgentInfo::from_message(&nested, datamine);
-                let previous = self
-                    .agents
-                    .iter()
-                    .find(|held| held.id == agent.id)
-                    .cloned();
+                let previous = self.agents.iter().find(|held| held.id == agent.id).cloned();
                 let (_, kind, _) = self.upsert_agent(agent.clone());
                 if let Some(change) = agent_change(previous.as_ref(), &agent, kind) {
                     changes.push(change);
@@ -815,11 +799,7 @@ impl Inventory {
 /// echoes unchanged disc records along with a player sync (for example the two
 /// discs involved in an equip swap). Logging those as disc updates hides the
 /// swap itself, so a record identical to the one already held produces nothing.
-fn disc_change(
-    previous: Option<&DiscInfo>,
-    disc: &DiscInfo,
-    kind: Upsert,
-) -> Option<ItemChange> {
+fn disc_change(previous: Option<&DiscInfo>, disc: &DiscInfo, kind: Upsert) -> Option<ItemChange> {
     match kind {
         Upsert::Added => Some(ItemChange::DiscAdded {
             uid: disc.uid,
@@ -1194,7 +1174,10 @@ mod tests {
         inventory.upsert_agent(AgentInfo {
             id: 1661,
             level: 60,
-            dressed_equips: vec![DressedEquip { uid: 18879, slot: 2 }],
+            dressed_equips: vec![DressedEquip {
+                uid: 18879,
+                slot: 2,
+            }],
             ..AgentInfo::default()
         });
 
@@ -1220,8 +1203,14 @@ mod tests {
                 previous_level: 60,
                 previous_weapon_uid: 0,
                 weapon_uid: 0,
-                previous_dressed_equips: vec![DressedEquip { uid: 18879, slot: 2 }],
-                dressed_equips: vec![DressedEquip { uid: 13808, slot: 2 }],
+                previous_dressed_equips: vec![DressedEquip {
+                    uid: 18879,
+                    slot: 2
+                }],
+                dressed_equips: vec![DressedEquip {
+                    uid: 13808,
+                    slot: 2
+                }],
             }],
             "the swapped discs must not also be logged as disc updates"
         );
@@ -1692,11 +1681,7 @@ mod tests {
                 entry(271, 302003),
             ],
         };
-        let events = inventory.apply(
-            datamine.cmd_player_bag_sc_rsp as u16,
-            &message,
-            &datamine,
-        );
+        let events = inventory.apply(datamine.cmd_player_bag_sc_rsp as u16, &message, &datamine);
         assert_eq!(
             events,
             vec![
